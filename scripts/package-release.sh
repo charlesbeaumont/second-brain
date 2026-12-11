@@ -6,7 +6,7 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 APP_SRC="$REPO_DIR/src-tauri/target/release/bundle/macos/Second Brain.app"
 OUT_DIR="$REPO_DIR/dist"
 ARCH="${RELEASE_ARCH:-$(uname -m)}"
-VERSION="${RELEASE_VERSION:-$(node -p "require('$REPO_DIR/package.json').version")}"
+VERSION="${RELEASE_VERSION:-$(node -p "require('$REPO_DIR/src-tauri/tauri.conf.json').version || '0.1.0'")}"
 
 run_pnpm() {
   if command -v mise >/dev/null 2>&1 && [ -z "${CI:-}" ]; then
