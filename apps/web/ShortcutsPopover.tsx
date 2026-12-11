@@ -6,26 +6,19 @@ export type ShortcutsPopoverProps = {
 }
 
 const SHORTCUTS: ReadonlyArray<{ keys: string; label: string }> = [
-  {
-    keys: '1 – 7',
-    label:
-      'Switch view (Inbox, Date, People, Projects, Topics, Threads, Logbook)',
-  },
-  { keys: 'Type / Cmd+F', label: 'Search snippet wording and tags' },
-  { keys: '/tag', label: 'Add a tag filter chip inside search' },
-  { keys: 'c', label: 'New capture popover' },
-  { keys: 'm', label: 'Open settings, taxonomy & appearance' },
-  { keys: '?', label: 'Show or hide shortcuts' },
-  {
-    keys: '↑ ↓ ← → / j k',
-    label: 'Navigate rows or entity grid (Enter to open)',
-  },
-  { keys: 'l', label: 'Edit labels on selected snippet' },
-  { keys: 't', label: 'Change kind on selected snippet' },
-  { keys: 'r', label: 'Resolve or reopen selected thread' },
-  { keys: 'a', label: 'Archive or restore selected snippet' },
-  { keys: '⌘⌫', label: 'Archive snippet (delete permanently in Logbook)' },
-  { keys: 'Esc', label: 'Close popover or clear active filter' },
+  { keys: '1 – 7', label: 'Switch view' },
+  { keys: '⌘F', label: 'Search' },
+  { keys: '/tag', label: 'Filter by tag' },
+  { keys: 'c', label: 'New capture' },
+  { keys: 'm', label: 'Settings' },
+  { keys: '?', label: 'Shortcuts' },
+  { keys: '↑ ↓ ← → / j k', label: 'Navigate' },
+  { keys: 'l', label: 'Edit labels' },
+  { keys: 't', label: 'Change kind' },
+  { keys: 'r', label: 'Resolve thread' },
+  { keys: 'a', label: 'Archive / restore' },
+  { keys: '⌘⌫', label: 'Archive / delete' },
+  { keys: 'Esc', label: 'Close / clear' },
 ]
 
 export const ShortcutsPopover = ({ onClose }: ShortcutsPopoverProps) => (
@@ -52,7 +45,7 @@ export const ShortcutsPopover = ({ onClose }: ShortcutsPopoverProps) => (
       }}
       style={{
         width: '100%',
-        maxWidth: 460,
+        maxWidth: 380,
         background: 'var(--surface)',
         border: '1px solid var(--border-strong)',
         borderRadius: 12,
