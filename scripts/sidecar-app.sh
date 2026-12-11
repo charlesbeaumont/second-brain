@@ -23,12 +23,13 @@ for entry in based.ts based.schema.ts based.secrets.ts based.populate.ts based.i
   fi
 done
 
-for dir in shared functions apps; do
+for dir in packages functions apps; do
   rm -rf "$WORK_DIR/$dir"
   if [ -d "$RUNTIME_DIR/$dir" ]; then
     cp -R "$RUNTIME_DIR/$dir" "$WORK_DIR/$dir"
   fi
 done
+rm -rf "$WORK_DIR/shared"
 
 ln -sfn "$RUNTIME_DIR/node_modules" "$WORK_DIR/node_modules"
 

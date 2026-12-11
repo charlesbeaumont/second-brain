@@ -8,7 +8,11 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import type { BasedFunctionClient } from '@based'
-import { parseJsonlOps, serializeOp, type BrainOp } from '../shared/oplog.js'
+import {
+  parseJsonlOps,
+  serializeOp,
+  type BrainOp,
+} from '../packages/core/oplog.js'
 import { readAllOplogFiles, shardFilename } from './oplog-io.js'
 
 export type CloudSyncConfig = {

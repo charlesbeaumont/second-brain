@@ -3,10 +3,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-APP_SRC="$REPO_DIR/src-tauri/target/release/bundle/macos/Second Brain.app"
+APP_SRC="$REPO_DIR/clients/desktop/target/release/bundle/macos/Second Brain.app"
 OUT_DIR="$REPO_DIR/dist"
 ARCH="${RELEASE_ARCH:-$(uname -m)}"
-VERSION="${RELEASE_VERSION:-$(node -p "require('$REPO_DIR/src-tauri/tauri.conf.json').version || '0.1.0'")}"
+VERSION="${RELEASE_VERSION:-$(node -p "require('$REPO_DIR/clients/desktop/tauri.conf.json').version || '0.1.0'")}"
 
 run_pnpm() {
   if command -v mise >/dev/null 2>&1 && [ -z "${CI:-}" ]; then
@@ -22,7 +22,7 @@ echo "1/4 Building standalone MCP server & inline MCP Apps UI..."
 run_pnpm mcp:build
 
 echo "2/4 Building release Tauri v2 Second Brain.app..."
-run_pnpm tauri build --bundles app
+(cd "$REPO_DIR/clients/desktop" && run_pnpm exec tauri build --bundles app)
 
 echo "3/4 Packaging self-contained runtime, sidecar, and MCP inside Second Brain.app..."
 STAGE_DIR="/tmp/second-brain-release-stage"
@@ -35,8 +35,8 @@ RES_DIR="$STAGE_APP/Contents/Resources"
 rm -rf "$RES_DIR/mcp" "$RES_DIR/sidecar" "$RES_DIR/runtime"
 mkdir -p "$RES_DIR/mcp" "$RES_DIR/sidecar" "$RES_DIR/runtime"
 
-cp "$REPO_DIR/mcp/dist/server.mjs" "$RES_DIR/mcp/server.mjs"
-cp "$REPO_DIR/mcp/dist/app.html" "$RES_DIR/mcp/app.html"
+cp "$REPO_DIR/clients/mcp/dist/server.mjs" "$RES_DIR/mcp/server.mjs"
+cp "$REPO_DIR/clients/mcp/dist/app.html" "$RES_DIR/mcp/app.html"
 ln -sfn "../runtime/node_modules" "$RES_DIR/mcp/node_modules"
 
 cp "$REPO_DIR/scripts/sidecar-app.sh" "$RES_DIR/sidecar/run.sh"
@@ -47,7 +47,7 @@ for entry in based.ts based.schema.ts based.secrets.ts based.populate.ts based.i
     cp "$REPO_DIR/$entry" "$RES_DIR/runtime/$entry"
   fi
 done
-cp -R "$REPO_DIR/shared" "$RES_DIR/runtime/shared"
+cp -R "$REPO_DIR/packages" "$RES_DIR/runtime/packages"
 cp -R "$REPO_DIR/functions" "$RES_DIR/runtime/functions"
 cp -R "$REPO_DIR/apps" "$RES_DIR/runtime/apps"
 

@@ -10,9 +10,9 @@
     "test": "based test",
     "check": "tsgo --noEmit",
     "format": "oxfmt",
-    "mcp:build": "node --experimental-strip-types mcp/build.ts",
-    "mcp": "node mcp/dist/server.mjs",
-    "mcp:http": "node mcp/dist/server.mjs --http",
+    "mcp:build": "node --experimental-strip-types clients/mcp/build.ts",
+    "mcp": "node clients/mcp/dist/server.mjs",
+    "mcp:http": "node clients/mcp/dist/server.mjs --http",
     "mcp:test": "node scripts/test-mcp.mjs",
     "tauri": "tauri"
   },

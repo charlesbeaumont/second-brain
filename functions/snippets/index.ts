@@ -1,5 +1,5 @@
 import type { BasedQueryFunction } from '@based'
-import type { SnippetKind, ThreadStatus } from '../../shared/entities.js'
+import type { SnippetKind, ThreadStatus } from '../../packages/core/entities.js'
 
 export type SnippetsPayload = {
   kind?: SnippetKind

@@ -1,5 +1,5 @@
 import type { BasedFunctionClient } from '@based'
-import { slugify, type EntityType } from '../shared/entities.js'
+import { slugify, type EntityType } from '../packages/core/entities.js'
 
 export type EntityRefInput =
   | number

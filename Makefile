@@ -9,7 +9,7 @@
 #   make helper-uninstall  stop & remove the LaunchAgent
 #   make helper-status     check whether the warm Based helper is responding
 
-APP_BUNDLE := src-tauri/target/release/bundle/macos/Second Brain.app
+APP_BUNDLE := clients/desktop/target/release/bundle/macos/Second Brain.app
 
 .PHONY: icon mcp-build helper-install helper-uninstall helper-status app open install release rollback rebuild-from-sync ios ios-open
 
@@ -18,7 +18,7 @@ icon:
 	swift scripts/icon-brain.swift resources 1-bengara-shironeri
 	mv resources/1-bengara-shironeri.png resources/AppIcon-1024.png
 	swift scripts/icon-brain.swift --tray resources/TrayIcon.png
-	swift scripts/icon-brain.swift --ios ios/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+	swift scripts/icon-brain.swift --ios clients/ios/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 	rm -rf resources/AppIcon.iconset
 	mkdir -p resources/AppIcon.iconset
 	for s in 16 32 128 256 512; do \
@@ -47,7 +47,7 @@ helper-status:
 	fi
 
 app:
-	mise exec -- pnpm tauri build --bundles app
+	cd clients/desktop && mise exec -- pnpm exec tauri build --bundles app
 
 open: install
 	open "/Applications/Second Brain.app"
@@ -73,9 +73,9 @@ rebuild-from-sync:
 	"
 
 ios:
-	xcodegen generate --spec ios/project.yml --project ios
-	xcodebuild -project ios/SecondBrain.xcodeproj -scheme SecondBrain -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+	xcodegen generate --spec clients/ios/project.yml --project clients/ios
+	xcodebuild -project clients/ios/SecondBrain.xcodeproj -scheme SecondBrain -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
 ios-open:
-	xcodegen generate --spec ios/project.yml --project ios
-	open ios/SecondBrain.xcodeproj
+	xcodegen generate --spec clients/ios/project.yml --project clients/ios
+	open clients/ios/SecondBrain.xcodeproj

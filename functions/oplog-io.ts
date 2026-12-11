@@ -18,14 +18,14 @@ import {
   type ProjectStatus,
   type SnippetKind,
   type ThreadStatus,
-} from '../shared/entities.js'
+} from '../packages/core/entities.js'
 import {
   deviceIdFromFilename,
   parseJsonlOps,
   reduceOps,
   serializeOp,
   type BrainOp,
-} from '../shared/oplog.js'
+} from '../packages/core/oplog.js'
 import { embedSnippetInBackground } from './embeddings.js'
 
 export const PUSH_DEBOUNCE_MS = 500

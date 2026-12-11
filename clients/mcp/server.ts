@@ -21,14 +21,14 @@ import {
   sortClusterItems,
   type EntityTag,
   type SnippetView,
-} from '../shared/brain-view.js'
+} from '../../packages/core/brain-view.js'
 import type {
   EntityType,
   ProjectScope,
   ProjectStatus,
   SnippetKind,
   ThreadStatus,
-} from '../shared/entities.js'
+} from '../../packages/core/entities.js'
 import {
   closeBrainClient,
   fetchBrainSnapshot,

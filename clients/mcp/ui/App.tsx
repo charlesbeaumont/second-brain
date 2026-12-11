@@ -12,13 +12,13 @@ import {
   type EntitySummary,
   type EntityTag,
   type SnippetView,
-} from '../../shared/brain-view.js'
+} from '../../../packages/core/brain-view.js'
 import {
   ENTITY_TYPES,
   type EntityType,
   type SnippetKind,
-} from '../../shared/entities.js'
-import { parseInlineMarkdown } from '../../shared/markdown.js'
+} from '../../../packages/core/entities.js'
+import { parseInlineMarkdown } from '../../../packages/core/markdown.js'
 import type { AppViewPayload } from '../brain-client.js'
 
 type ProtocolLog = {

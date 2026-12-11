@@ -1,16 +1,19 @@
 import { useState } from 'react'
 import { styled } from '@based'
-import type { EntitySummary, EntityTag } from '../../shared/brain-view.js'
+import type {
+  EntitySummary,
+  EntityTag,
+} from '../../packages/core/brain-view.js'
 import type {
   EntityType,
   ProjectScope,
   ProjectStatus,
-} from '../../shared/entities.js'
+} from '../../packages/core/entities.js'
 import {
   parseThemeJson,
   THEME_PRESETS,
   type ThemeConfig,
-} from '../../shared/themes.js'
+} from '../../packages/core/themes.js'
 import { chipTone } from './Chip.js'
 import type { ThemePreference } from './theme-store.js'
 

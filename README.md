@@ -29,8 +29,8 @@
 - **Verbatim capture & 3-entity taxonomy:** Flat stream of unbounded snippets tagged across `People`, `Projects`, and `Topics`, with quiet radar dots (`●` open / `○` resolved) on `thread` items and a Things-style **Logbook** archive.
 - **Hybrid lexical + vector search:** Instant keyword & `/tag` filtering combined with bilingual semantic recall via Based `vector` + OpenRouter embeddings (vectors stay local on Mac).
 - **15 built-in themes + JSON editor:** Includes Japanese-inspired palettes (`Washi Bengara`, `Kyoto Matcha`, `Kanagawa Wave`, `Kanagawa Lotus`) alongside `Ember`, `Linear Dark`, `Tokyo Night`, `Catppuccin`, `Rosé Pine`, `Things Paper`, and `Claude Warm`.
-- **Delta sync over Cloudflare D1:** Compact v2 op-CRDT synced across Mac & iOS via a personal Cloudflare Worker + D1 SQLite (`sync-worker/`, `$0/mo` free tier).
-- **MCP Server + Inline MCP Apps UI:** Local stdio/HTTP MCP server (`mcp/`) exposing 7 tools and an interactive inline card (`ui://second-brain/app.html`) for Claude Desktop.
+- **Delta sync over Cloudflare D1:** Compact v2 op-CRDT synced across Mac & iOS via a personal Cloudflare Worker + D1 SQLite (`cloud/sync-worker/`, `$0/mo` free tier).
+- **MCP Server + Inline MCP Apps UI:** Local stdio/HTTP MCP server (`clients/mcp/`) exposing 7 tools and an interactive inline card (`ui://second-brain/app.html`) for Claude Desktop.
 
 ## Install
 
@@ -51,7 +51,7 @@ Toolchain (`node 24.11.1`, `pnpm 11`, `rust`) is pinned in `mise.toml`:
 mise exec -- pnpm install
 make install                 # Build & install /Applications/Second Brain.app + helper + MCP
 make release                 # Package dist/Second-Brain-*-macos-arm64.dmg + .zip
-make ios-open                # Generate & open ios/SecondBrain.xcodeproj in Xcode
+make ios-open                # Generate & open clients/ios/SecondBrain.xcodeproj in Xcode
 ```
 
 ## Keyboard Shortcuts (Desktop)

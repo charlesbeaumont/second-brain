@@ -19,7 +19,7 @@ import {
   reduceOps,
   serializeOp,
   type BrainOp,
-} from '../../shared/oplog.js'
+} from '../../packages/core/oplog.js'
 
 const makeMockCloudflareD1Fetch = (validToken: string) => {
   type Row = {

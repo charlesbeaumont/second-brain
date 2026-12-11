@@ -1,5 +1,5 @@
 import type { BasedFunction } from '@based'
-import type { EntityType, ProjectScope } from '../../shared/entities.js'
+import type { EntityType, ProjectScope } from '../../packages/core/entities.js'
 
 export type DestinationsPayload = {
   includeDone?: boolean

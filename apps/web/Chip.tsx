@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react'
 import { styled } from '@based'
-import type { EntityType } from '../../shared/entities.js'
+import type { EntityType } from '../../packages/core/entities.js'
 
 export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
   person: 'Person',

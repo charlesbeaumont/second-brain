@@ -2,13 +2,13 @@
 node_modules/
 tmp/
 based-typed.ts
-src-tauri/target/
-mcp/dist/
-ios/SecondBrain.xcodeproj/
-ios/build/
-sync-worker/node_modules/
-sync-worker/.wrangler/
-sync-worker/wrangler.local.toml
+clients/desktop/target/
+clients/mcp/dist/
+clients/ios/SecondBrain.xcodeproj/
+clients/ios/build/
+cloud/sync-worker/node_modules/
+cloud/sync-worker/.wrangler/
+cloud/sync-worker/wrangler.local.toml
 .context/
 # Based skill docs, written by based dev and build
 .agents/skills/based*/

@@ -3,7 +3,7 @@ import {
   THEME_PRESETS,
   themeToCssVars,
   type ThemeConfig,
-} from '../../shared/themes.js'
+} from '../../packages/core/themes.js'
 
 const STORAGE_KEY = 'second-brain:theme:v1'
 

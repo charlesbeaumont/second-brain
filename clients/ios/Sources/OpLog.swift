@@ -91,7 +91,7 @@ func deviceIdFromFilename(_ filename: String) -> String {
   return base.isEmpty ? "unknown" : base
 }
 
-/// Wire-compatible 1-to-1 mirror of `shared/oplog.ts` (compact v2 + legacy v1 JSONL).
+/// Wire-compatible 1-to-1 mirror of `packages/core/oplog.ts` (compact v2 + legacy v1 JSONL).
 struct BrainOp: Codable, Sendable {
   let id: String
   let ts: Double
@@ -423,7 +423,7 @@ func parseJsonlOps(_ text: String, defaultDev: String = "unknown") -> [BrainOp] 
   return ops
 }
 
-/// Compact keyed JSONL v2 serializer matching `shared/oplog.ts` byte-for-byte in structure.
+/// Compact keyed JSONL v2 serializer matching `packages/core/oplog.ts` byte-for-byte in structure.
 func serializeOp(_ op: BrainOp) -> String? {
   let tsInt = Int64(op.ts.rounded())
   var dict: [String: Any] = ["t": tsInt]

@@ -1,7 +1,10 @@
 import type { RefObject } from 'react'
 import { styled } from '@based'
-import type { DirectoryItem, EntityTag } from '../../shared/brain-view.js'
-import type { EntityType } from '../../shared/entities.js'
+import type {
+  DirectoryItem,
+  EntityTag,
+} from '../../packages/core/brain-view.js'
+import type { EntityType } from '../../packages/core/entities.js'
 import { chipTone } from './Chip.js'
 
 const PLURAL_LABEL: Record<EntityType, string> = {

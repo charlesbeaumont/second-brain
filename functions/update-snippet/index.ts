@@ -6,8 +6,8 @@ import {
   type EntityType,
   type SnippetKind,
   type ThreadStatus,
-} from '../../shared/entities.js'
-import type { BrainOp } from '../../shared/oplog.js'
+} from '../../packages/core/entities.js'
+import type { BrainOp } from '../../packages/core/oplog.js'
 import { embedSnippetInBackground } from '../embeddings.js'
 import { appendLocalOps, makeOpBase, resolveSyncDir } from '../oplog-io.js'
 import {

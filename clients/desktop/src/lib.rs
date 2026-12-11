@@ -14,7 +14,7 @@ const SIDECAR_PORT: u16 = 1234;
 const SIDECAR_URL: &str = "http://127.0.0.1:1234/";
 const LAUNCH_AGENT_LABEL: &str = "com.charlesbeaumont.second-brain.sidecar";
 const REPO_DIR: &str = env!("SECOND_BRAIN_REPO_DIR");
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../../resources/TrayIcon.png");
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../resources/TrayIcon.png");
 
 fn sidecar_addr() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], SIDECAR_PORT))

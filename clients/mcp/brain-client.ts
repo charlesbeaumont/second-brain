@@ -1,13 +1,16 @@
 import { based as createRawClient } from '@based/sdk/client'
 import type { BasedClient } from '@based'
-import type { EntitySummary, SnippetView } from '../shared/brain-view.js'
+import type {
+  EntitySummary,
+  SnippetView,
+} from '../../packages/core/brain-view.js'
 import type {
   EntityType,
   ProjectScope,
   ProjectStatus,
   SnippetKind,
   ThreadStatus,
-} from '../shared/entities.js'
+} from '../../packages/core/entities.js'
 
 export type BrainSnapshot = {
   snippets: SnippetView[]

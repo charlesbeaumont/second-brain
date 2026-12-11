@@ -17,13 +17,13 @@ import {
   type EntitySummary,
   type EntityTag,
   type SnippetView,
-} from '../../shared/brain-view.js'
+} from '../../packages/core/brain-view.js'
 import type {
   EntityType,
   ProjectScope,
   ProjectStatus,
   SnippetKind,
-} from '../../shared/entities.js'
+} from '../../packages/core/entities.js'
 import { CapturePopover, type DraftTag } from './CapturePopover.js'
 import { ClusterTabs, SearchBar } from './FilterHeader.js'
 import { EntityPickerView } from './EntityPickerView.js'

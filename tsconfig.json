@@ -26,10 +26,10 @@
     "based.populate.ts",
     "based.infra.ts",
     "based-typed.ts",
-    "shared/**/*",
+    "packages/core/**/*",
     "functions/**/*",
     "apps/**/*",
-    "mcp/**/*",
+    "clients/mcp/**/*",
     "test/**/*"
   ],
   // the agent's throwaway probe suite — a type-loose probe must never turn

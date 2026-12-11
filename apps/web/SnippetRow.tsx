@@ -11,9 +11,9 @@ import {
   type EntitySummary,
   type EntityTag,
   type SnippetView,
-} from '../../shared/brain-view.js'
-import type { EntityType, SnippetKind } from '../../shared/entities.js'
-import { parseInlineMarkdown } from '../../shared/markdown.js'
+} from '../../packages/core/brain-view.js'
+import type { EntityType, SnippetKind } from '../../packages/core/entities.js'
+import { parseInlineMarkdown } from '../../packages/core/markdown.js'
 import { ChipButton, chipTone } from './Chip.js'
 import { ChipPopover } from './ChipPopover.js'
 import { KindPopover } from './KindPopover.js'

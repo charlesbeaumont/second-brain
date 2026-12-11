@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import * as esbuild from 'esbuild'
 
 const rootDir = process.cwd()
-const outDir = join(rootDir, 'mcp', 'dist')
+const outDir = join(rootDir, 'clients', 'mcp', 'dist')
 mkdirSync(outDir, { recursive: true })
 
 const APP_CSS = `
@@ -452,7 +452,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 `
 
 const uiBuild = await esbuild.build({
-  entryPoints: [join(rootDir, 'mcp', 'ui', 'main.tsx')],
+  entryPoints: [join(rootDir, 'clients', 'mcp', 'ui', 'main.tsx')],
   bundle: true,
   minify: true,
   write: false,
@@ -484,7 +484,7 @@ const html = `<!doctype html>
 writeFileSync(join(outDir, 'app.html'), html, 'utf8')
 
 await esbuild.build({
-  entryPoints: [join(rootDir, 'mcp', 'server.ts')],
+  entryPoints: [join(rootDir, 'clients', 'mcp', 'server.ts')],
   bundle: true,
   minify: true,
   platform: 'node',
@@ -498,5 +498,5 @@ await esbuild.build({
 })
 
 console.log(
-  `Built mcp/dist/app.html (${Math.round(html.length / 1024)} KB) and mcp/dist/server.mjs`,
+  `Built clients/mcp/dist/app.html (${Math.round(html.length / 1024)} KB) and clients/mcp/dist/server.mjs`,
 )

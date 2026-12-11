@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { styled } from '@based'
-import type { SnippetKind, ThreadStatus } from '../../shared/entities.js'
+import type { SnippetKind, ThreadStatus } from '../../packages/core/entities.js'
 
 export type KindPopoverProps = {
   kind: SnippetKind

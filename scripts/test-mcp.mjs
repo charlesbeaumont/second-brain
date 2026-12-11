@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
 const run = `mcptest${Date.now()}`
-const serverPath = join(process.cwd(), 'mcp', 'dist', 'server.mjs')
+const serverPath = join(process.cwd(), 'clients', 'mcp', 'dist', 'server.mjs')
 const baseUrl = process.env.SECOND_BRAIN_URL || 'ws://127.0.0.1:1234'
 
 const transport = new StdioClientTransport({

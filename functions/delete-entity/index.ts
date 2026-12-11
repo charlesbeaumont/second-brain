@@ -1,5 +1,5 @@
 import type { BasedFunction } from '@based'
-import { ENTITY_TYPES, type EntityType } from '../../shared/entities.js'
+import { ENTITY_TYPES, type EntityType } from '../../packages/core/entities.js'
 import { appendLocalOps, makeOpBase, resolveSyncDir } from '../oplog-io.js'
 
 export type DeleteEntityPayload = {

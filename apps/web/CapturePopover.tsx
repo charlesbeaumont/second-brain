@@ -5,8 +5,8 @@ import {
   rankEntities,
   type EntitySummary,
   type EntityTag,
-} from '../../shared/brain-view.js'
-import type { EntityType, SnippetKind } from '../../shared/entities.js'
+} from '../../packages/core/brain-view.js'
+import type { EntityType, SnippetKind } from '../../packages/core/entities.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
 
 export type DraftTag = {

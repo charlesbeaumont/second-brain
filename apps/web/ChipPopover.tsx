@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import { styled } from '@based'
-import { ENTITY_TYPES, type EntityType } from '../../shared/entities.js'
+import { ENTITY_TYPES, type EntityType } from '../../packages/core/entities.js'
 import {
   rankEntities,
   type EntitySummary,
   type EntityTag,
-} from '../../shared/brain-view.js'
+} from '../../packages/core/brain-view.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
 
 export type ChipPopoverProps = {

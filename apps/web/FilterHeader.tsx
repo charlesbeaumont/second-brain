@@ -9,7 +9,7 @@ import {
   type ClusterMode,
   type EntitySummary,
   type EntityTag,
-} from '../../shared/brain-view.js'
+} from '../../packages/core/brain-view.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
 
 const MODE_META: Record<ClusterMode, { key: string; label: string }> = {

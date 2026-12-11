@@ -17,7 +17,10 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
-    "icon": ["../resources/AppIcon.icns", "../resources/AppIcon-1024.png"],
+    "icon": [
+      "../../resources/AppIcon.icns",
+      "../../resources/AppIcon-1024.png"
+    ],
     "macOS": {
       "minimumSystemVersion": "14.0"
     }

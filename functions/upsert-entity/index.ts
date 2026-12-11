@@ -7,7 +7,7 @@ import {
   type EntityType,
   type ProjectScope,
   type ProjectStatus,
-} from '../../shared/entities.js'
+} from '../../packages/core/entities.js'
 import { appendLocalOps, makeOpBase, resolveSyncDir } from '../oplog-io.js'
 
 export type UpsertEntityPayload = {
