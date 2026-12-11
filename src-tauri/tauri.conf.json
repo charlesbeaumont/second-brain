@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Second Brain",
+  "version": "0.1.0",
+  "identifier": "com.charlesbeaumont.second-brain",
+  "build": {
+    "frontendDist": "shell"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "macOSPrivateApi": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["../resources/AppIcon.icns", "../resources/AppIcon-1024.png"],
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+# Architecture Decision Records (ADRs)
+
+Lightweight record of durable decisions we want to maintain across sessions. Keep each ADR short (one screen), concrete, and explicit about when to revisit.
+
+## Index
+
+| ID                                                                      | Decision                                                                                                             | Status                 | Date       | Scope             |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------- | ----------------- |
+| [ADR-0001](./0001-based-as-single-source-of-truth.md)                   | Use Based as the single source of truth (retiring Bear, keeping LLM Wiki separate)                                   | Accepted               | 2026-12-02 | Architecture      |
+| [ADR-0002](./0002-flat-stream-multi-label-and-stateful-threads.md)      | One flat stream of verbatim, unbounded snippets with 4 entity types and stateful threads only                        | Superseded by ADR-0007 | 2026-12-02 | Data Model        |
+| [ADR-0003](./0003-tauri-v2-and-local-warm-sidecar.md)                   | Tauri v2 Rust desktop shell with a single warm local Based sidecar and no local auth                                 | Accepted               | 2026-12-02 | Runtime & Desktop |
+| [ADR-0004](./0004-minimal-clustered-list-ui-and-chip-reorg.md)          | Minimal clustered list UI, `1`–`6` cluster shortcuts, separate Find, and clickable chip move popovers                | Superseded by ADR-0009 | 2026-12-02 | UI & UX           |
+| [ADR-0005](./0005-local-mcp-server-with-mcp-apps-ui.md)                 | Local MCP server with MCP Apps UI, 5 intent-level tools, and strict human-curated boundaries                         | Accepted               | 2026-12-02 | MCP & Agents      |
+| [ADR-0006](./0006-capture-launcher-integration-contract.md)             | Local HTTP endpoints and `requestId` idempotency for Capture Launcher integration                                    | Accepted               | 2026-12-02 | Integration       |
+| [ADR-0007](./0007-three-entity-taxonomy-and-radar-threads.md)           | Simplify to three entity types (`person`, `project`, `topic`) and non-task radar threads                             | Accepted               | 2026-12-02 | Data Model        |
+| [ADR-0008](./0008-manage-popover-and-json-themes.md)                    | Lightweight Manage popover (`m`) and JSON-configurable soft themes                                                   | Accepted               | 2026-12-02 | UI & UX           |
+| [ADR-0009](./0009-unified-search-weekly-date-and-entity-picker.md)      | Unified search bar (`/tag`), weekly Date window, entity picker, Capture/Shortcuts popovers, sticky footer            | Accepted               | 2026-12-03 | UI & UX           |
+| [ADR-0010](./0010-openrouter-vector-search.md)                          | Hybrid semantic vector search via Based `vector` prop and OpenRouter embeddings (`openai/text-embedding-3-small`)    | Accepted               | 2026-12-03 | Architecture      |
+| [ADR-0011](./0011-self-contained-app-bundle-and-application-support.md) | Self-contained `/Applications/Second Brain.app` bundle + `~/Library/Application Support/SecondBrain/` data & backups | Accepted               | 2026-12-04 | Runtime & Desktop |
+| [ADR-0012](./0012-icloud-per-device-oplog-sync.md)                      | Decentralized Things-style per-device JSONL op-log backup & CRDT sync via iCloud Drive (local embeddings)            | Superseded by ADR-0013 | 2026-12-05 | Architecture      |
+| [ADR-0013](./0013-github-repo-sharded-oplog-sync.md)                    | Private GitHub repo transport with unique device IDs, monthly sharding, and 20s debounced push                       | Superseded by ADR-0014 | 2026-12-06 | Architecture      |
+| [ADR-0014](./0014-cloudflare-worker-d1-oplog-sync.md)                   | Personal Cloudflare Worker + D1 monotonic op-log sync relay (`GET /ops?since=seq`, `POST /ops`, Bearer secret)       | Accepted               | 2026-12-10 | Architecture      |
+| [ADR-0015](./0015-minimal-ui-copy.md)                                   | Minimal UI copy — no explanatory prose, technical parentheticals, or internal sync telemetry in UI chrome            | Accepted               | 2026-12-11 | UI & UX           |
+
+## How we track ADRs
+
+1. **Check before changing:** Before altering architecture, schema, shortcuts, or external contracts, scan the index above.
+2. **Respect `Accepted` ADRs:** Never silently override an accepted decision. If a decision no longer holds, propose a new ADR that supersedes it and get Charles's sign-off.
+3. **Add in the same commit:**
+   - Copy [`template.md`](./template.md) to `docs/adr/NNNN-short-slug.md` (next 4-digit number).
+   - Add a row to the Index table above.
+   - If superseding an older ADR, update the old ADR's `Status` to `Superseded by ADR-NNNN` and update its row in the Index table.
+4. **Validate:** Run `mise exec -- pnpm adr:check` to verify every ADR file is indexed, numbered cleanly, and follows the required structure.
+
+## Valid statuses
+
+- `Proposed` — drafted for discussion, not yet approved.
+- `Accepted` — active decision; follow it unless superseded.
+- `Superseded by ADR-NNNN` — replaced by a newer decision (kept for history).
+- `Deprecated` — no longer relevant (feature removed).

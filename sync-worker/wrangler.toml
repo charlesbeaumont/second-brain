@@ -1,0 +1,8 @@
+name = "second-brain-sync"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "second-brain-sync"
+database_id = "YOUR_D1_DATABASE_ID"

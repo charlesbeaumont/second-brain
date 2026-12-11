@@ -1,0 +1,1226 @@
+import { useState } from 'react'
+import { styled } from '@based'
+import type { EntitySummary, EntityTag } from '../../shared/brain-view.js'
+import type {
+  EntityType,
+  ProjectScope,
+  ProjectStatus,
+} from '../../shared/entities.js'
+import {
+  parseThemeJson,
+  THEME_PRESETS,
+  type ThemeConfig,
+} from '../../shared/themes.js'
+import { chipTone } from './Chip.js'
+import type { ThemePreference } from './theme-store.js'
+
+type ManageTab = 'settings' | 'taxonomy' | 'appearance'
+type TaxonomyFilter = 'all' | EntityType
+
+const ENTITY_ORDER: Record<EntityType, number> = {
+  person: 0,
+  project: 1,
+  topic: 2,
+}
+
+const ENTITY_LABEL: Record<EntityType, string> = {
+  person: 'Person',
+  project: 'Project',
+  topic: 'Topic',
+}
+
+export type ManagePopoverProps = {
+  allEntities: EntitySummary[]
+  totalSnippets: number
+  activeTheme: ThemeConfig
+  themePreference: ThemePreference
+  embeddedCount: number
+  backfilling: boolean
+  onBackfillEmbeddings: () => void
+  syncStatus: {
+    enabled: boolean
+    cloudUrl: string | null
+    lastPulledSeq: number
+    totalOps: number
+    files: number
+    bytes: number
+  } | null
+  syncing: boolean
+  syncError: string | null
+  onSyncNow: () => void
+  onFullRepair: () => void
+  onSaveCloudConfig: (url: string, token: string) => void
+  onClearCloudConfig: () => void
+  onUpsertEntity: (payload: {
+    type: EntityType
+    id?: number
+    name: string
+    role?: string | null
+    scope?: ProjectScope
+    status?: ProjectStatus
+  }) => void
+  onDeleteEntity: (type: EntityType, id: number) => void
+  onFilterTag: (tag: EntityTag) => void
+  onChangeThemePreference: (pref: ThemePreference) => void
+  onClose: () => void
+}
+
+const smallBtnStyle = {
+  padding: '4px 9px',
+  borderRadius: 6,
+  border: '1px solid var(--border)',
+  background: 'var(--bg)',
+  color: 'var(--fg-secondary)',
+  fontSize: 12,
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+  '&:hover': { background: 'var(--surface-hover)', color: 'var(--fg)' },
+} as const
+
+export const ManagePopover = ({
+  allEntities,
+  totalSnippets,
+  activeTheme,
+  themePreference,
+  embeddedCount,
+  backfilling,
+  onBackfillEmbeddings,
+  syncStatus,
+  syncing,
+  syncError,
+  onSyncNow,
+  onFullRepair,
+  onSaveCloudConfig,
+  onClearCloudConfig,
+  onUpsertEntity,
+  onDeleteEntity,
+  onFilterTag,
+  onChangeThemePreference,
+  onClose,
+}: ManagePopoverProps) => {
+  const [tab, setTab] = useState<ManageTab>('settings')
+  const [taxonomyFilter, setTaxonomyFilter] = useState<TaxonomyFilter>('all')
+  const [taxonomyQuery, setTaxonomyQuery] = useState('')
+  const [newType, setNewType] = useState<EntityType>('topic')
+  const [newName, setNewName] = useState('')
+  const [newRole, setNewRole] = useState('')
+  const [newScope, setNewScope] = useState<ProjectScope>('work')
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editRole, setEditRole] = useState('')
+  const [editScope, setEditScope] = useState<ProjectScope>('work')
+  const [editStatus, setEditStatus] = useState<ProjectStatus>('active')
+  const [jsonText, setJsonText] = useState(() =>
+    JSON.stringify(activeTheme, null, 2),
+  )
+  const [jsonError, setJsonError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [cloudUrlInput, setCloudUrlInput] = useState('')
+  const [cloudTokenInput, setCloudTokenInput] = useState('')
+
+  const peopleCount = allEntities.filter((e) => e.type === 'person').length
+  const projectsCount = allEntities.filter((e) => e.type === 'project').length
+  const topicsCount = allEntities.filter((e) => e.type === 'topic').length
+
+  const needle = taxonomyQuery.trim().toLowerCase()
+  const visibleEntities = allEntities
+    .filter((e) => {
+      if (taxonomyFilter !== 'all' && e.type !== taxonomyFilter) return false
+      if (!needle) return true
+      return (
+        e.name.toLowerCase().includes(needle) ||
+        e.slug.includes(needle) ||
+        (e.role?.toLowerCase().includes(needle) ?? false)
+      )
+    })
+    .sort(
+      (a, b) =>
+        ENTITY_ORDER[a.type] - ENTITY_ORDER[b.type] ||
+        a.name.localeCompare(b.name),
+    )
+
+  const addEntity = () => {
+    const clean = newName.trim()
+    if (!clean) return
+    onUpsertEntity({
+      type: newType,
+      name: clean,
+      ...(newType === 'person' && newRole.trim()
+        ? { role: newRole.trim() }
+        : {}),
+      ...(newType === 'project' ? { scope: newScope, status: 'active' } : {}),
+    })
+    setNewName('')
+    setNewRole('')
+  }
+
+  const startEdit = (entity: EntitySummary) => {
+    setEditingKey(`${entity.type}:${entity.id}`)
+    setEditName(entity.name)
+    setEditRole(entity.role ?? '')
+    setEditScope(entity.scope ?? 'work')
+    setEditStatus(entity.status ?? 'active')
+  }
+
+  const saveEdit = (entity: EntitySummary) => {
+    if (!editName.trim()) return
+    onUpsertEntity({
+      type: entity.type,
+      id: entity.id,
+      name: editName.trim(),
+      ...(entity.type === 'person' ? { role: editRole.trim() || null } : {}),
+      ...(entity.type === 'project'
+        ? { scope: editScope, status: editStatus }
+        : {}),
+    })
+    setEditingKey(null)
+  }
+
+  const selectPreset = (preset: ThemeConfig) => {
+    setJsonText(JSON.stringify(preset, null, 2))
+    setJsonError(null)
+    onChangeThemePreference({ mode: 'fixed', theme: preset })
+  }
+
+  const applyCustomJson = () => {
+    try {
+      const parsed = parseThemeJson(jsonText)
+      setJsonError(null)
+      onChangeThemePreference({ mode: 'fixed', theme: parsed })
+    } catch (err) {
+      setJsonError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const lightPresets = THEME_PRESETS.filter((p) => p.appearance === 'light')
+  const darkPresets = THEME_PRESETS.filter((p) => p.appearance === 'dark')
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(0, 0, 0, 0.35)',
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        padding: '64px 16px 24px',
+        zIndex: 60,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            onClose()
+          }
+        }}
+        style={{
+          width: '100%',
+          maxWidth: 680,
+          maxHeight: '80vh',
+          display: 'flex',
+          flexDirection: 'column',
+          background: 'var(--surface)',
+          border: '1px solid var(--border-strong)',
+          borderRadius: 12,
+          boxShadow: 'var(--shadow-popover)',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '12px 16px',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <span
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              letterSpacing: 0.6,
+              textTransform: 'uppercase',
+              color: 'var(--fg-secondary)',
+            }}
+          >
+            Settings
+          </span>
+          <styled.button type="button" onClick={onClose} style={smallBtnStyle}>
+            Esc
+          </styled.button>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: '8px 14px',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          {(
+            [
+              ['settings', 'Settings'],
+              ['taxonomy', `Taxonomy (${allEntities.length})`],
+              ['appearance', 'Appearance'],
+            ] as const
+          ).map(([key, label]) => {
+            const active = tab === key
+            return (
+              <styled.button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setTab(key)
+                  setEditingKey(null)
+                }}
+                style={{
+                  padding: '5px 11px',
+                  borderRadius: 7,
+                  border: 'none',
+                  background: active ? 'var(--surface-active)' : 'transparent',
+                  color: active ? 'var(--fg)' : 'var(--fg-secondary)',
+                  fontSize: 12,
+                  fontWeight: active ? 600 : 400,
+                  cursor: 'pointer',
+                  '&:hover': {
+                    background: 'var(--surface-hover)',
+                    color: 'var(--fg)',
+                  },
+                }}
+              >
+                {label}
+              </styled.button>
+            )
+          })}
+        </div>
+
+        <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+          {tab === 'settings' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: 'var(--fg)',
+                      }}
+                    >
+                      Cloudflare Sync
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--fg-secondary)',
+                        marginTop: 2,
+                      }}
+                    >
+                      {syncStatus?.enabled
+                        ? syncStatus.cloudUrl
+                          ? syncStatus.cloudUrl
+                          : 'Not connected'
+                        : 'Inactive in dev'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    {syncStatus?.enabled && syncStatus.cloudUrl && (
+                      <>
+                        <styled.button
+                          type="button"
+                          disabled={syncing}
+                          onClick={onSyncNow}
+                          style={{
+                            ...smallBtnStyle,
+                            opacity: syncing ? 0.55 : 1,
+                          }}
+                        >
+                          {syncing ? 'Syncing...' : 'Sync now'}
+                        </styled.button>
+                        <styled.button
+                          type="button"
+                          disabled={syncing}
+                          onClick={onFullRepair}
+                          style={{
+                            ...smallBtnStyle,
+                            opacity: syncing ? 0.55 : 1,
+                          }}
+                        >
+                          Full repair
+                        </styled.button>
+                        <styled.button
+                          type="button"
+                          onClick={onClearCloudConfig}
+                          style={smallBtnStyle}
+                        >
+                          Disconnect
+                        </styled.button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {syncStatus?.enabled && !syncStatus.cloudUrl && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <input
+                      value={cloudUrlInput}
+                      onChange={(e) => setCloudUrlInput(e.target.value)}
+                      placeholder="Sync URL"
+                      style={{
+                        width: '100%',
+                        padding: '6px 10px',
+                        borderRadius: 7,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                        color: 'var(--fg)',
+                        fontSize: 12,
+                        outline: 'none',
+                      }}
+                    />
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        type="password"
+                        value={cloudTokenInput}
+                        onChange={(e) => setCloudTokenInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'Enter' &&
+                            cloudUrlInput.trim() &&
+                            cloudTokenInput.trim()
+                          ) {
+                            onSaveCloudConfig(cloudUrlInput, cloudTokenInput)
+                            setCloudTokenInput('')
+                          }
+                        }}
+                        placeholder="Secret token"
+                        style={{
+                          flex: 1,
+                          padding: '6px 10px',
+                          borderRadius: 7,
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface)',
+                          color: 'var(--fg)',
+                          fontSize: 12,
+                          outline: 'none',
+                        }}
+                      />
+                      <styled.button
+                        type="button"
+                        disabled={
+                          syncing ||
+                          !cloudUrlInput.trim() ||
+                          !cloudTokenInput.trim()
+                        }
+                        onClick={() => {
+                          onSaveCloudConfig(cloudUrlInput, cloudTokenInput)
+                          setCloudTokenInput('')
+                        }}
+                        style={{
+                          ...smallBtnStyle,
+                          background: 'var(--accent)',
+                          border: 'none',
+                          color: 'var(--accent-fg)',
+                          fontWeight: 600,
+                          opacity:
+                            syncing ||
+                            !cloudUrlInput.trim() ||
+                            !cloudTokenInput.trim()
+                              ? 0.55
+                              : 1,
+                        }}
+                      >
+                        {syncing ? 'Connecting...' : 'Connect'}
+                      </styled.button>
+                    </div>
+                  </div>
+                )}
+
+                {syncError && (
+                  <div style={{ fontSize: 12, color: 'var(--danger)' }}>
+                    {syncError}
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: 'var(--fg)',
+                    }}
+                  >
+                    Semantic Search Index
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--fg-secondary)',
+                      marginTop: 2,
+                    }}
+                  >
+                    {embeddedCount} / {totalSnippets} snippets embedded locally
+                  </div>
+                </div>
+                <styled.button
+                  type="button"
+                  disabled={backfilling || embeddedCount >= totalSnippets}
+                  onClick={onBackfillEmbeddings}
+                  style={{
+                    ...smallBtnStyle,
+                    opacity:
+                      backfilling || embeddedCount >= totalSnippets ? 0.55 : 1,
+                  }}
+                >
+                  {backfilling
+                    ? 'Embedding...'
+                    : embeddedCount >= totalSnippets
+                      ? 'Up to date'
+                      : `Embed ${totalSnippets - embeddedCount} missing`}
+                </styled.button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'taxonomy' && (
+            <>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  marginBottom: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'inline-flex', gap: 4 }}>
+                  {(
+                    [
+                      ['all', `All (${allEntities.length})`],
+                      ['person', `People (${peopleCount})`],
+                      ['project', `Projects (${projectsCount})`],
+                      ['topic', `Topics (${topicsCount})`],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = taxonomyFilter === key
+                    return (
+                      <styled.button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setTaxonomyFilter(key)
+                          if (key !== 'all') setNewType(key)
+                        }}
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 999,
+                          border: active
+                            ? '1px solid var(--border-strong)'
+                            : '1px solid transparent',
+                          background: active
+                            ? 'var(--surface-active)'
+                            : 'transparent',
+                          color: active ? 'var(--fg)' : 'var(--fg-secondary)',
+                          fontSize: 11,
+                          fontWeight: active ? 600 : 400,
+                          cursor: 'pointer',
+                          '&:hover': {
+                            background: 'var(--surface-hover)',
+                            color: 'var(--fg)',
+                          },
+                        }}
+                      >
+                        {label}
+                      </styled.button>
+                    )
+                  })}
+                </div>
+                <input
+                  value={taxonomyQuery}
+                  onChange={(e) => setTaxonomyQuery(e.target.value)}
+                  placeholder="Filter..."
+                  style={{
+                    width: 150,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg)',
+                    color: 'var(--fg)',
+                    fontSize: 12,
+                    outline: 'none',
+                  }}
+                />
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 6,
+                  marginBottom: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <select
+                  value={newType}
+                  onChange={(e) => setNewType(e.target.value as EntityType)}
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: 7,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg)',
+                    color: 'var(--fg)',
+                    fontSize: 12,
+                  }}
+                >
+                  <option value="person">Person</option>
+                  <option value="project">Project</option>
+                  <option value="topic">Topic</option>
+                </select>
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') addEntity()
+                  }}
+                  placeholder={`Add ${ENTITY_LABEL[newType].toLowerCase()}...`}
+                  style={{
+                    flex: 1,
+                    minWidth: 160,
+                    padding: '6px 10px',
+                    borderRadius: 7,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg)',
+                    color: 'var(--fg)',
+                    fontSize: 13,
+                    outline: 'none',
+                  }}
+                />
+                {newType === 'person' && (
+                  <input
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') addEntity()
+                    }}
+                    placeholder="Role (optional)"
+                    style={{
+                      width: 140,
+                      padding: '6px 10px',
+                      borderRadius: 7,
+                      border: '1px solid var(--border)',
+                      background: 'var(--bg)',
+                      color: 'var(--fg)',
+                      fontSize: 13,
+                      outline: 'none',
+                    }}
+                  />
+                )}
+                {newType === 'project' && (
+                  <select
+                    value={newScope}
+                    onChange={(e) =>
+                      setNewScope(e.target.value as ProjectScope)
+                    }
+                    style={{
+                      padding: '6px 8px',
+                      borderRadius: 7,
+                      border: '1px solid var(--border)',
+                      background: 'var(--bg)',
+                      color: 'var(--fg)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <option value="work">Work</option>
+                    <option value="personal">Personal</option>
+                  </select>
+                )}
+                <styled.button
+                  type="button"
+                  onClick={addEntity}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 7,
+                    border: 'none',
+                    background: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    '&:hover': { background: 'var(--accent-hover)' },
+                  }}
+                >
+                  Add
+                </styled.button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {visibleEntities.map((entity) => {
+                  const key = `${entity.type}:${entity.id}`
+                  const isEditing = editingKey === key
+                  const tone = chipTone(entity.type)
+
+                  if (isEditing) {
+                    return (
+                      <div
+                        key={key}
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: 8,
+                          borderRadius: 8,
+                          background: 'var(--bg)',
+                          border: '1px solid var(--border-strong)',
+                        }}
+                      >
+                        <input
+                          value={editName}
+                          autoFocus
+                          onChange={(e) => setEditName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') saveEdit(entity)
+                            else if (e.key === 'Escape') setEditingKey(null)
+                          }}
+                          style={{
+                            flex: 1,
+                            minWidth: 140,
+                            padding: '5px 8px',
+                            borderRadius: 6,
+                            border: '1px solid var(--border)',
+                            background: 'var(--surface)',
+                            color: 'var(--fg)',
+                            fontSize: 13,
+                            outline: 'none',
+                          }}
+                        />
+                        {entity.type === 'person' && (
+                          <input
+                            value={editRole}
+                            onChange={(e) => setEditRole(e.target.value)}
+                            placeholder="Role"
+                            style={{
+                              width: 140,
+                              padding: '5px 8px',
+                              borderRadius: 6,
+                              border: '1px solid var(--border)',
+                              background: 'var(--surface)',
+                              color: 'var(--fg)',
+                              fontSize: 12,
+                              outline: 'none',
+                            }}
+                          />
+                        )}
+                        {entity.type === 'project' && (
+                          <>
+                            <select
+                              value={editScope}
+                              onChange={(e) =>
+                                setEditScope(e.target.value as ProjectScope)
+                              }
+                              style={{
+                                padding: '5px 6px',
+                                borderRadius: 6,
+                                border: '1px solid var(--border)',
+                                background: 'var(--surface)',
+                                color: 'var(--fg)',
+                                fontSize: 12,
+                              }}
+                            >
+                              <option value="work">work</option>
+                              <option value="personal">personal</option>
+                            </select>
+                            <select
+                              value={editStatus}
+                              onChange={(e) =>
+                                setEditStatus(e.target.value as ProjectStatus)
+                              }
+                              style={{
+                                padding: '5px 6px',
+                                borderRadius: 6,
+                                border: '1px solid var(--border)',
+                                background: 'var(--surface)',
+                                color: 'var(--fg)',
+                                fontSize: 12,
+                              }}
+                            >
+                              <option value="active">active</option>
+                              <option value="paused">paused</option>
+                              <option value="done">done</option>
+                            </select>
+                          </>
+                        )}
+                        <styled.button
+                          type="button"
+                          onClick={() => saveEdit(entity)}
+                          style={{
+                            ...smallBtnStyle,
+                            background: 'var(--accent)',
+                            border: 'none',
+                            color: 'var(--accent-fg)',
+                          }}
+                        >
+                          Save
+                        </styled.button>
+                        <styled.button
+                          type="button"
+                          onClick={() => setEditingKey(null)}
+                          style={smallBtnStyle}
+                        >
+                          Cancel
+                        </styled.button>
+                      </div>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={key}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        background: 'var(--bg)',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          minWidth: 0,
+                          flex: 1,
+                        }}
+                      >
+                        <span
+                          style={{
+                            padding: '1px 7px',
+                            borderRadius: 999,
+                            background: tone.bg,
+                            color: tone.fg,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {ENTITY_LABEL[entity.type]}
+                        </span>
+                        <styled.button
+                          type="button"
+                          onClick={() => {
+                            onFilterTag({
+                              id: entity.id,
+                              type: entity.type,
+                              name: entity.name,
+                              slug: entity.slug,
+                            })
+                            onClose()
+                          }}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--fg)',
+                            fontSize: 13,
+                            fontWeight: 500,
+                            padding: 0,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            '&:hover': { color: 'var(--accent)' },
+                          }}
+                        >
+                          {entity.name}
+                        </styled.button>
+                        {entity.role && (
+                          <span
+                            style={{ fontSize: 11, color: 'var(--fg-dim)' }}
+                          >
+                            {entity.role}
+                          </span>
+                        )}
+                        {entity.type === 'project' && (
+                          <span
+                            style={{ fontSize: 11, color: 'var(--fg-dim)' }}
+                          >
+                            {entity.scope ?? 'work'} ·{' '}
+                            {entity.status ?? 'active'}
+                          </span>
+                        )}
+                        <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>
+                          ({entity.count})
+                        </span>
+                      </div>
+                      <div style={{ display: 'inline-flex', gap: 6 }}>
+                        <styled.button
+                          type="button"
+                          onClick={() => startEdit(entity)}
+                          style={smallBtnStyle}
+                        >
+                          Edit
+                        </styled.button>
+                        <styled.button
+                          type="button"
+                          onClick={() => onDeleteEntity(entity.type, entity.id)}
+                          style={{
+                            ...smallBtnStyle,
+                            color: 'var(--danger)',
+                          }}
+                        >
+                          Delete
+                        </styled.button>
+                      </div>
+                    </div>
+                  )
+                })}
+                {visibleEntities.length === 0 && (
+                  <div
+                    style={{
+                      padding: '20px 0px',
+                      color: 'var(--fg-dim)',
+                      fontSize: 13,
+                    }}
+                  >
+                    No matching taxonomy items.
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === 'appearance' && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  marginBottom: 14,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 13,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={themePreference.mode === 'system'}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        onChangeThemePreference({
+                          mode: 'system',
+                          lightName: 'Ember Light',
+                          darkName: 'Ember Dark',
+                        })
+                      } else {
+                        onChangeThemePreference({
+                          mode: 'fixed',
+                          theme: activeTheme,
+                        })
+                      }
+                    }}
+                  />
+                  <span>Follow system light/dark</span>
+                </label>
+
+                {themePreference.mode === 'system' && (
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 12,
+                    }}
+                  >
+                    <select
+                      value={themePreference.lightName}
+                      onChange={(e) =>
+                        onChangeThemePreference({
+                          ...themePreference,
+                          lightName: e.target.value,
+                        })
+                      }
+                      style={{
+                        padding: '4px 6px',
+                        borderRadius: 6,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                        color: 'var(--fg)',
+                        fontSize: 12,
+                      }}
+                    >
+                      {lightPresets.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          Light: {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={themePreference.darkName}
+                      onChange={(e) =>
+                        onChangeThemePreference({
+                          ...themePreference,
+                          darkName: e.target.value,
+                        })
+                      }
+                      style={{
+                        padding: '4px 6px',
+                        borderRadius: 6,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                        color: 'var(--fg)',
+                        fontSize: 12,
+                      }}
+                    >
+                      {darkPresets.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          Dark: {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                  gap: 8,
+                  marginBottom: 16,
+                }}
+              >
+                {THEME_PRESETS.map((preset) => {
+                  const selected =
+                    themePreference.mode === 'fixed' &&
+                    activeTheme.name === preset.name
+                  return (
+                    <styled.button
+                      key={preset.name}
+                      type="button"
+                      onClick={() => selectPreset(preset)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        padding: 10,
+                        borderRadius: 9,
+                        border: selected
+                          ? '1px solid var(--accent)'
+                          : '1px solid var(--border)',
+                        boxShadow: selected
+                          ? 'inset 0 0 0 1px var(--accent)'
+                          : 'none',
+                        background: preset.bg,
+                        color: preset.fg,
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        '&:hover': {
+                          borderColor: 'var(--accent)',
+                          boxShadow: 'inset 0 0 0 1px var(--accent)',
+                        },
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          width: '100%',
+                        }}
+                      >
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>
+                          {preset.name}
+                        </span>
+                        <span
+                          style={{
+                            width: 10,
+                            height: 10,
+                            borderRadius: 999,
+                            background: preset.accent,
+                          }}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <span
+                          style={{
+                            width: 16,
+                            height: 6,
+                            borderRadius: 999,
+                            background: preset.chips.person,
+                          }}
+                        />
+                        <span
+                          style={{
+                            width: 16,
+                            height: 6,
+                            borderRadius: 999,
+                            background: preset.chips.project,
+                          }}
+                        />
+                        <span
+                          style={{
+                            width: 16,
+                            height: 6,
+                            borderRadius: 999,
+                            background: preset.chips.topic,
+                          }}
+                        />
+                        <span
+                          style={{
+                            width: 16,
+                            height: 6,
+                            borderRadius: 999,
+                            background: preset.chips.decision,
+                          }}
+                        />
+                      </div>
+                    </styled.button>
+                  )
+                })}
+              </div>
+
+              <div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 6,
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      letterSpacing: 0.5,
+                      textTransform: 'uppercase',
+                      color: 'var(--fg-secondary)',
+                    }}
+                  >
+                    Theme JSON
+                  </span>
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    <styled.button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(jsonText)
+                        setCopied(true)
+                        setTimeout(() => setCopied(false), 1200)
+                      }}
+                      style={smallBtnStyle}
+                    >
+                      {copied ? 'Copied' : 'Copy JSON'}
+                    </styled.button>
+                    <styled.button
+                      type="button"
+                      onClick={applyCustomJson}
+                      style={{
+                        ...smallBtnStyle,
+                        background: 'var(--accent)',
+                        border: 'none',
+                        color: 'var(--accent-fg)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Apply JSON
+                    </styled.button>
+                  </div>
+                </div>
+                <textarea
+                  value={jsonText}
+                  onChange={(e) => setJsonText(e.target.value)}
+                  style={{
+                    width: '100%',
+                    height: 170,
+                    padding: 10,
+                    borderRadius: 8,
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg)',
+                    color: 'var(--fg)',
+                    fontFamily:
+                      'ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontSize: 11,
+                    lineHeight: 1.5,
+                    outline: 'none',
+                  }}
+                />
+                {jsonError && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      fontSize: 12,
+                      color: 'var(--danger)',
+                    }}
+                  >
+                    {jsonError}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

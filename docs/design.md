@@ -1,0 +1,38 @@
+# Second Brain — Living Design System
+
+Present-tense visual language, interaction patterns, and speed rules shared by the Tauri v2 desktop app (`apps/web/`) and the embedded MCP App UI (`mcp/ui/`). Updated in place as the UI evolves.
+
+---
+
+## 1. Visual references & aesthetic
+
+- **Things 3 (Cultured Code):** Warm calm surfaces, generous breathing room, quiet hairline dividers.
+- **Claude & T3 Code:** Soft elevated surfaces, restrained accent color, quiet chrome that recedes behind your words.
+- **Capture Launcher (`Theme.swift`):** Opaque panels (no blur), SF Pro system typography, three solid text tiers, and soft pastel TheyDo chips.
+- **Superhuman:** Keyboard-first flow, zero wasted motion, always `<300ms` response time.
+- **Icons:** Minimal `lucide-react` stroke icons (`1.75px` stroke, muted color).
+
+---
+
+## 2. JSON-configurable theme system (`shared/themes.ts`)
+
+All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come only through semantic CSS variables (`tokens.css` defaults + client-side `ThemeConfig` JSON overrides persisted in `localStorage`).
+
+- **Soft built-in presets:** `Ember Dark`, `Ember Light`, `Catppuccin Latte`, `Catppuccin Mocha`, `Things Paper`, `Claude Warm`, `Rosé Pine Dawn`, `Rosé Pine Moon`, `Nord Soft`, plus **Follow System** (Light + Dark preset pair) and direct JSON paste/edit in `Manage → Theme`.
+
+---
+
+## 3. Layout & interaction rules
+
+1. **No sidebar, sticky chrome & section headings:** One single-column canvas. Top search + tabs stick at `top: 0`; every section heading (`This week`, entity names, `Active threads`) sticks right beneath them during scroll; a quiet status + icon footer sticks at `bottom: 0`.
+2. **One unified search bar:** Plain typing searches snippet wording and tags live (`Cmd+F` / `Cmd+K` focuses it), merging Based semantic vector matches inline with a subtle `% match` pill. Typing `/tag` inside the search bar opens the tag picker to pin chip filters (`Enter`/`Tab`). No separate Find bar.
+3. **Not a task manager — radar dots only on threads:** Active `thread` rows show a quiet warm dot (`●`) on the left; clicking `●` (or pressing `r`) resolves/quiets it (`○`, muted text, no strikethrough).
+4. **Views (`1`–`6`, single-row horizontally scrollable on narrow viewports):**
+   - `1` **Inbox**: Unassigned captures waiting for labels.
+   - `2` **Date** (default landing view): Grouped by **calendar week** (`This week`, `Last week`, `Week of ...`), showing the **past 30 days** initially with a `Load more (+2 months)` button (searching spans all history).
+   - `3` **People** / `4` **Projects** / `5` **Topics**: Shows a scannable entity picker grid first (filtered live by search, `Enter` drills into top match) with a `Show all snippets` toggle and sticky section headers.
+   - `6` **Threads**: `Active threads` first, then `Resolved`.
+5. **Keyboard precedence, zero hover jump, & multi-toggle tagging (`l`):**
+   - Hovering/focusing a row never mounts extra chips (zero height jump); existing chips stay right-aligned.
+   - `j`/`k`/`↑`/`↓` takes precedence over a stationary mouse pointer and scrolls the focused row smoothly into view with sticky-header clearance (`scrollMarginTop`).
+   - Pressing `l` opens a mixed-entity checklist popover where typing + `Enter` toggles tags on/off while staying open until `Esc`. Clicking an existing right-aligned chip opens the quick Move / + Add / Remove / Filter popover.

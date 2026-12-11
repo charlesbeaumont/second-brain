@@ -1,0 +1,1575 @@
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import {
+  ArrowLeft,
+  CircleHelp,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react'
+import { Provider, styled, useClient, useQuery, type BasedClient } from '@based'
+import {
+  buildEntityDirectory,
+  CLUSTER_MODES,
+  clusterSnippets,
+  filterSnippets,
+  parseSearchInput,
+  sliceDateWindow,
+  type ClusterMode,
+  type EntitySummary,
+  type EntityTag,
+  type SnippetView,
+} from '../../shared/brain-view.js'
+import type {
+  EntityType,
+  ProjectScope,
+  ProjectStatus,
+  SnippetKind,
+} from '../../shared/entities.js'
+import { CapturePopover, type DraftTag } from './CapturePopover.js'
+import { ClusterTabs, SearchBar } from './FilterHeader.js'
+import { EntityPickerView } from './EntityPickerView.js'
+import { ManagePopover } from './ManagePopover.js'
+import { ShortcutsPopover } from './ShortcutsPopover.js'
+import { SnippetRow, type ActivePopover } from './SnippetRow.js'
+import {
+  applyThemeToDocument,
+  loadThemePreference,
+  resolveActiveTheme,
+  saveThemePreference,
+  type ThemePreference,
+} from './theme-store.js'
+
+type OptimisticPatch = Partial<SnippetView> & { deleted?: boolean }
+
+const PLURAL_ENTITY: Record<EntityType, string> = {
+  person: 'People',
+  project: 'Projects',
+  topic: 'Topics',
+}
+
+const applyTagChange = (
+  snippet: SnippetView,
+  change: {
+    move?: {
+      from: EntityTag
+      to: { type: EntityType; id?: number; name?: string }
+    }
+    add?: { type: EntityType; id?: number; name?: string }
+    remove?: EntityTag
+  },
+): Partial<SnippetView> => {
+  const next = {
+    people: [...snippet.people],
+    projects: [...snippet.projects],
+    topics: [...snippet.topics],
+  }
+
+  const removeFrom = (type: EntityType, id: number) => {
+    if (type === 'person') next.people = next.people.filter((e) => e.id !== id)
+    else if (type === 'project')
+      next.projects = next.projects.filter((e) => e.id !== id)
+    else next.topics = next.topics.filter((e) => e.id !== id)
+  }
+
+  const addTo = (item: { type: EntityType; id?: number; name?: string }) => {
+    const entry = {
+      id: item.id ?? -Date.now(),
+      name: item.name ?? 'New',
+      slug: (item.name ?? 'new').toLowerCase(),
+    }
+    const list =
+      item.type === 'person'
+        ? next.people
+        : item.type === 'project'
+          ? next.projects
+          : next.topics
+    if (!list.some((e) => e.id === entry.id)) list.push(entry)
+  }
+
+  if (change.remove) removeFrom(change.remove.type, change.remove.id)
+  if (change.add) addTo(change.add)
+  if (change.move) {
+    removeFrom(change.move.from.type, change.move.from.id)
+    addTo(change.move.to)
+  }
+
+  const unassigned =
+    next.people.length === 0 &&
+    next.projects.length === 0 &&
+    next.topics.length === 0
+
+  return { ...next, unassigned }
+}
+
+type TauriWindowApi = {
+  startDragging: () => Promise<void>
+  toggleMaximize: () => Promise<void>
+}
+
+const getTauriWindow = (): TauriWindowApi | null => {
+  if (typeof window === 'undefined') return null
+  const tauri = (
+    window as unknown as {
+      __TAURI__?: { window?: { getCurrentWindow?: () => TauriWindowApi } }
+    }
+  ).__TAURI__
+  return tauri?.window?.getCurrentWindow?.() ?? null
+}
+
+const handleWindowBorderMouseDown = (event: MouseEvent<HTMLElement>) => {
+  if (event.button !== 0 || event.target !== event.currentTarget) return
+  const win = getTauriWindow()
+  if (!win) return
+  if (event.detail === 2) {
+    event.preventDefault()
+    void win.toggleMaximize()
+  } else if (event.detail === 1) {
+    void win.startDragging()
+  }
+}
+
+const isEditableElement = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  )
+}
+
+export const BrainApp = () => {
+  const client = useClient()
+  const { data } = useQuery((based) => ({
+    snippets: based.query('snippets'),
+    entities: based.query('entities'),
+  }))
+
+  const [clusterMode, setClusterMode] = useState<ClusterMode>('date')
+  const [rawQuery, setRawQuery] = useState('')
+  const [pinnedTags, setPinnedTags] = useState<EntityTag[]>([])
+  const [selectedEntity, setSelectedEntity] = useState<EntityTag | null>(null)
+  const [showExpandedAll, setShowExpandedAll] = useState(false)
+  const [daysVisible, setDaysVisible] = useState(30)
+  const [captureOpen, setCaptureOpen] = useState(false)
+  const [manageOpen, setManageOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [focusedId, setFocusedId] = useState<number | null>(null)
+  const [focusedDirectoryIndex, setFocusedDirectoryIndex] = useState(0)
+  const [activePopover, setActivePopover] = useState<ActivePopover>(null)
+  const [optimistic, setOptimistic] = useState<Record<number, OptimisticPatch>>(
+    {},
+  )
+  const [semanticHits, setSemanticHits] = useState<
+    Array<{ id: number; score: number }>
+  >([])
+  const [semanticLoading, setSemanticLoading] = useState(false)
+  const [backfilling, setBackfilling] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<{
+    enabled: boolean
+    cloudUrl: string | null
+    lastPulledSeq: number
+    totalOps: number
+    files: number
+    bytes: number
+  } | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
+  const keyboardNavRef = useRef(false)
+  const optimisticSeqRef = useRef<Record<number, number>>({})
+  const lastFocusSyncRef = useRef(0)
+  const syncingRef = useRef(false)
+
+  const [themePref, setThemePref] = useState<ThemePreference>(() =>
+    loadThemePreference(),
+  )
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false,
+  )
+
+  const activeTheme = resolveActiveTheme(themePref, systemDark)
+
+  useEffect(() => {
+    applyThemeToDocument(activeTheme)
+  }, [activeTheme])
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    )
+      return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (event: MediaQueryListEvent) =>
+      setSystemDark(event.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  const updateThemePreference = (next: ThemePreference) => {
+    setThemePref(next)
+    saveThemePreference(next)
+  }
+
+  const triggerSync = (force: boolean) => {
+    if (syncingRef.current) return
+    const nowMs = Date.now()
+    if (!force && nowMs - lastFocusSyncRef.current < 5_000) return
+    lastFocusSyncRef.current = nowMs
+    syncingRef.current = true
+    setSyncing(true)
+    void client
+      .call('sync-oplog', { action: 'sync' })
+      .then((res) => {
+        setSyncError(null)
+        setSyncStatus({
+          enabled: res.enabled,
+          cloudUrl: res.cloudUrl,
+          lastPulledSeq: res.lastPulledSeq,
+          totalOps: res.totalOps,
+          files: res.files.length,
+          bytes: res.totalBytes,
+        })
+      })
+      .catch((err) => {
+        console.warn('sync-oplog failed', err)
+        setSyncError(err instanceof Error ? err.message : String(err))
+      })
+      .finally(() => {
+        syncingRef.current = false
+        setSyncing(false)
+      })
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onFocus = () => triggerSync(false)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') triggerSync(false)
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [client])
+
+  useEffect(() => {
+    if (!manageOpen) {
+      setSyncError(null)
+      return
+    }
+    void client
+      .call('sync-oplog', { action: 'status' })
+      .then((res) =>
+        setSyncStatus({
+          enabled: res.enabled,
+          cloudUrl: res.cloudUrl,
+          lastPulledSeq: res.lastPulledSeq,
+          totalOps: res.totalOps,
+          files: res.files.length,
+          bytes: res.totalBytes,
+        }),
+      )
+      .catch(() => {})
+  }, [client, manageOpen])
+
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const headerRef = useRef<HTMLElement>(null)
+  const directoryGridRef = useRef<HTMLDivElement>(null)
+  const [headerHeight, setHeaderHeight] = useState(110)
+
+  useEffect(() => {
+    const el = headerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const update = () =>
+      setHeaderHeight(
+        Math.max(0, Math.floor(el.getBoundingClientRect().height) - 1),
+      )
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [selectedEntity, pinnedTags.length])
+
+  const serverSnippets: SnippetView[] = (data?.snippets ?? []).map((s) => ({
+    id: s.id,
+    body: s.body,
+    kind: s.kind ?? 'thought',
+    status: s.status ?? 'open',
+    resolvedAt: s.resolvedAt ?? null,
+    archivedAt: s.archivedAt ?? null,
+    unassigned: Boolean(s.unassigned),
+    createdAt: s.createdAt ?? null,
+    updatedAt: s.updatedAt ?? null,
+    people: s.people,
+    projects: s.projects,
+    topics: s.topics,
+  }))
+
+  const snippets: SnippetView[] = []
+  for (const snippet of serverSnippets) {
+    const patch = optimistic[snippet.id]
+    if (patch?.deleted) continue
+    snippets.push(patch ? { ...snippet, ...patch } : snippet)
+  }
+
+  const allEntities: EntitySummary[] = []
+  if (data?.entities) {
+    for (const p of data.entities.people) {
+      allEntities.push({
+        id: p.id,
+        type: 'person',
+        name: p.name,
+        slug: p.slug,
+        role: p.role,
+        updatedAt: p.updatedAt,
+        count: p.snippets.count,
+      })
+    }
+    for (const p of data.entities.projects) {
+      allEntities.push({
+        id: p.id,
+        type: 'project',
+        name: p.name,
+        slug: p.slug,
+        scope: p.scope,
+        status: p.status,
+        description: p.description,
+        updatedAt: p.updatedAt,
+        count: p.snippets.count,
+      })
+    }
+    for (const t of data.entities.topics) {
+      allEntities.push({
+        id: t.id,
+        type: 'topic',
+        name: t.name,
+        slug: t.slug,
+        description: t.description,
+        updatedAt: t.updatedAt,
+        count: t.snippets.count,
+      })
+    }
+  }
+
+  const now = Date.now()
+  const openThreadCount = snippets.filter(
+    (s) => !s.archivedAt && s.kind === 'thread' && s.status === 'open',
+  ).length
+  const inboxCount = snippets.filter(
+    (s) => !s.archivedAt && s.unassigned,
+  ).length
+  const archivedSnippets = snippets.filter((s) => Boolean(s.archivedAt))
+
+  const parsedSearch = parseSearchInput(rawQuery)
+  const searchQuery = parsedSearch.textQuery
+  const embeddedCount = data?.entities?.embeddedCount?.count ?? 0
+
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (q.length < 3 || embeddedCount === 0) {
+      setSemanticHits([])
+      setSemanticLoading(false)
+      return
+    }
+    let cancelled = false
+    setSemanticLoading(true)
+    const timer = setTimeout(() => {
+      void client
+        .call('semantic-search', { q, limit: 25 })
+        .then((res) => {
+          if (!cancelled) {
+            setSemanticHits(res.results)
+            setSemanticLoading(false)
+          }
+        })
+        .catch((err) => {
+          console.warn('semantic-search failed', err)
+          if (!cancelled) {
+            setSemanticHits([])
+            setSemanticLoading(false)
+          }
+        })
+    }, 240)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [client, searchQuery, embeddedCount])
+
+  const entityMode: EntityType | null =
+    clusterMode === 'person' ||
+    clusterMode === 'project' ||
+    clusterMode === 'topic'
+      ? clusterMode
+      : null
+
+  const showDirectory =
+    entityMode !== null &&
+    selectedEntity === null &&
+    !showExpandedAll &&
+    pinnedTags.length === 0 &&
+    searchQuery.length === 0
+
+  const directoryItems =
+    entityMode !== null
+      ? buildEntityDirectory(allEntities, snippets, entityMode, searchQuery)
+      : []
+
+  const filtered = filterSnippets(snippets, {
+    clusterMode,
+    searchQuery,
+    pinnedTags,
+    selectedEntity,
+  })
+
+  const applyDateWindow =
+    clusterMode === 'date' &&
+    !searchQuery &&
+    pinnedTags.length === 0 &&
+    selectedEntity === null
+
+  const dateSlice = applyDateWindow
+    ? sliceDateWindow(filtered, daysVisible, now)
+    : { visible: filtered, remainingCount: 0, nextDaysStep: daysVisible + 60 }
+
+  const exactIds = new Set(filtered.map((s) => s.id))
+  const semanticScoreById = new Map<number, number>()
+  const semanticExtraSnippets: SnippetView[] = []
+  if (
+    searchQuery.trim().length >= 3 &&
+    semanticHits.length > 0 &&
+    !showDirectory
+  ) {
+    const byId = new Map(snippets.map((s) => [s.id, s]))
+    const candidateSnippets: SnippetView[] = []
+    for (const hit of semanticHits) {
+      if (exactIds.has(hit.id)) continue
+      semanticScoreById.set(hit.id, hit.score)
+      const row = byId.get(hit.id)
+      if (row) candidateSnippets.push(row)
+    }
+    const filteredSemantic = filterSnippets(candidateSnippets, {
+      clusterMode,
+      searchQuery: '',
+      pinnedTags,
+      selectedEntity,
+    })
+    for (const row of filteredSemantic) semanticExtraSnippets.push(row)
+  }
+
+  const combinedSnippets =
+    semanticExtraSnippets.length > 0
+      ? [...dateSlice.visible, ...semanticExtraSnippets]
+      : dateSlice.visible
+
+  const clusters = showDirectory
+    ? []
+    : clusterSnippets(
+        combinedSnippets,
+        selectedEntity ? 'date' : clusterMode,
+        now,
+      )
+
+  const orderedVisibleIds: number[] = []
+  for (const group of clusters) {
+    for (const item of group.items) {
+      if (!orderedVisibleIds.includes(item.id)) orderedVisibleIds.push(item.id)
+    }
+  }
+
+  const pinTag = (tag: EntityTag) => {
+    setPinnedTags((prev) =>
+      prev.some((t) => t.type === tag.type && t.id === tag.id)
+        ? prev
+        : [...prev, tag],
+    )
+  }
+
+  const unpinTag = (tag: EntityTag) => {
+    setPinnedTags((prev) =>
+      prev.filter((t) => !(t.type === tag.type && t.id === tag.id)),
+    )
+  }
+
+  const switchMode = (mode: ClusterMode) => {
+    setClusterMode(mode)
+    setSelectedEntity(null)
+    setShowExpandedAll(false)
+    setFocusedDirectoryIndex(0)
+    if (mode === 'date') setDaysVisible(30)
+  }
+
+  const getDirectoryColumns = (): number => {
+    const grid = directoryGridRef.current
+    if (!grid) return 1
+    const cols = getComputedStyle(grid)
+      .gridTemplateColumns.split(' ')
+      .filter(Boolean).length
+    return Math.max(1, cols)
+  }
+
+  const focusDirectoryByKeyboard = (nextIdx: number) => {
+    keyboardNavRef.current = true
+    setFocusedDirectoryIndex(nextIdx)
+    requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-directory-index="${nextIdx}"]`)
+      if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  const handleDirectoryPointerMove = (idx: number, x: number, y: number) => {
+    const prev = lastPointerRef.current
+    if (prev && prev.x === x && prev.y === y) return
+    lastPointerRef.current = { x, y }
+    keyboardNavRef.current = false
+    if (focusedDirectoryIndex !== idx) setFocusedDirectoryIndex(idx)
+  }
+
+  const focusRowByKeyboard = (nextId: number) => {
+    keyboardNavRef.current = true
+    setFocusedId(nextId)
+    requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-snippet-id="${nextId}"]`)
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ block: 'nearest' })
+      }
+    })
+  }
+
+  const handleRowPointerMove = (snippetId: number, x: number, y: number) => {
+    const prev = lastPointerRef.current
+    if (prev && prev.x === x && prev.y === y) return
+    lastPointerRef.current = { x, y }
+    keyboardNavRef.current = false
+    if (focusedId !== snippetId) setFocusedId(snippetId)
+  }
+
+  const clearOptimistic = (id: number, seq?: number) => {
+    if (seq !== undefined && optimisticSeqRef.current[id] !== seq) return
+    setOptimistic((prev) => {
+      if (!(id in prev)) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  const runSnippetUpdate = (
+    snippet: SnippetView,
+    localPatch: OptimisticPatch,
+    callPayload: Parameters<BasedClient['call']>[1],
+  ) => {
+    const seq = (optimisticSeqRef.current[snippet.id] ?? 0) + 1
+    optimisticSeqRef.current[snippet.id] = seq
+    setOptimistic((prev) => ({
+      ...prev,
+      [snippet.id]: { ...(prev[snippet.id] ?? {}), ...localPatch },
+    }))
+    void client
+      .call('update-snippet', callPayload as never)
+      .catch((err) => console.warn('update-snippet failed', err))
+      .finally(() => clearOptimistic(snippet.id, seq))
+  }
+
+  const toggleThread = (snippet: SnippetView) => {
+    if (snippet.kind !== 'thread') return
+    const nextStatus = snippet.status === 'resolved' ? 'open' : 'resolved'
+    runSnippetUpdate(
+      snippet,
+      {
+        status: nextStatus,
+        resolvedAt: nextStatus === 'resolved' ? Date.now() : null,
+      },
+      { id: snippet.id, status: nextStatus },
+    )
+  }
+
+  const moveTag = (
+    snippet: SnippetView,
+    from: EntityTag,
+    to: { type: EntityType; id?: number; name?: string },
+  ) => {
+    runSnippetUpdate(snippet, applyTagChange(snippet, { move: { from, to } }), {
+      id: snippet.id,
+      move: {
+        from: { type: from.type, id: from.id },
+        to: { type: to.type, ...(to.id ? { id: to.id } : { name: to.name }) },
+      },
+    })
+  }
+
+  const addTag = (
+    snippet: SnippetView,
+    to: { type: EntityType; id?: number; name?: string },
+  ) => {
+    runSnippetUpdate(snippet, applyTagChange(snippet, { add: to }), {
+      id: snippet.id,
+      add: { type: to.type, ...(to.id ? { id: to.id } : { name: to.name }) },
+    })
+  }
+
+  const removeTag = (snippet: SnippetView, tag: EntityTag) => {
+    runSnippetUpdate(snippet, applyTagChange(snippet, { remove: tag }), {
+      id: snippet.id,
+      remove: { type: tag.type, id: tag.id },
+    })
+  }
+
+  const toggleArchive = (snippet: SnippetView) => {
+    const nextArchived = !snippet.archivedAt
+    const idx = orderedVisibleIds.indexOf(snippet.id)
+    const nextId =
+      orderedVisibleIds[idx + 1] ?? orderedVisibleIds[idx - 1] ?? null
+    setActivePopover(null)
+    runSnippetUpdate(
+      snippet,
+      { archivedAt: nextArchived ? Date.now() : null },
+      { id: snippet.id, archived: nextArchived },
+    )
+    if (focusedId === snippet.id) setFocusedId(nextId)
+  }
+
+  const emptyLogbook = () => {
+    for (const item of archivedSnippets) {
+      deleteSnippet(item)
+    }
+    setFocusedId(null)
+  }
+
+  const deleteSnippet = (snippet: SnippetView) => {
+    setOptimistic((prev) => ({ ...prev, [snippet.id]: { deleted: true } }))
+    void client
+      .call('delete-snippet', { id: snippet.id })
+      .catch((err) => console.warn('delete-snippet failed', err))
+      .finally(() => clearOptimistic(snippet.id))
+  }
+
+  const captureSnippet = (draft: {
+    body: string
+    kind: SnippetKind
+    tags: DraftTag[]
+  }) => {
+    void client
+      .call('capture-snippet', {
+        body: draft.body,
+        kind: draft.kind,
+        destinations: draft.tags.map((t) => ({
+          type: t.type,
+          ...(t.id ? { id: t.id } : { name: t.name }),
+        })),
+      })
+      .catch((err) => console.warn('capture-snippet failed', err))
+  }
+
+  const upsertEntity = (payload: {
+    type: EntityType
+    id?: number
+    name: string
+    role?: string | null
+    scope?: ProjectScope
+    status?: ProjectStatus
+  }) => {
+    void client
+      .call('upsert-entity', payload)
+      .catch((err) => console.warn('upsert-entity failed', err))
+  }
+
+  const deleteEntity = (type: EntityType, id: number) => {
+    setPinnedTags((prev) =>
+      prev.filter((t) => !(t.type === type && t.id === id)),
+    )
+    if (
+      selectedEntity &&
+      selectedEntity.type === type &&
+      selectedEntity.id === id
+    ) {
+      setSelectedEntity(null)
+    }
+    void client
+      .call('delete-entity', { type, id })
+      .catch((err) => console.warn('delete-entity failed', err))
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        (event.key.toLowerCase() === 'f' || event.key.toLowerCase() === 'k')
+      ) {
+        event.preventDefault()
+        searchInputRef.current?.focus()
+        return
+      }
+
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        (event.key === 'Backspace' || event.key === 'Delete') &&
+        !manageOpen &&
+        !captureOpen &&
+        !shortcutsOpen &&
+        event.target !== searchInputRef.current
+      ) {
+        const active =
+          focusedId !== null
+            ? (snippets.find((s) => s.id === focusedId) ?? null)
+            : null
+        if (active) {
+          event.preventDefault()
+          if (active.archivedAt) {
+            const idx = orderedVisibleIds.indexOf(active.id)
+            const nextId =
+              orderedVisibleIds[idx + 1] ?? orderedVisibleIds[idx - 1] ?? null
+            setActivePopover(null)
+            deleteSnippet(active)
+            setFocusedId(nextId)
+          } else {
+            toggleArchive(active)
+          }
+          return
+        }
+      }
+
+      if (event.key === 'Escape') {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false)
+          return
+        }
+        if (manageOpen) {
+          setManageOpen(false)
+          return
+        }
+        if (captureOpen) {
+          setCaptureOpen(false)
+          return
+        }
+        if (activePopover) {
+          setActivePopover(null)
+          return
+        }
+        if (selectedEntity) {
+          setSelectedEntity(null)
+          return
+        }
+        if (rawQuery) {
+          setRawQuery('')
+          return
+        }
+        if (pinnedTags.length > 0) {
+          setPinnedTags([])
+          return
+        }
+      }
+
+      if (
+        manageOpen ||
+        captureOpen ||
+        shortcutsOpen ||
+        isEditableElement(event.target)
+      )
+        return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+
+      if (event.key === '?') {
+        event.preventDefault()
+        setShortcutsOpen(true)
+        return
+      }
+
+      const modeIndex = Number(event.key) - 1
+      if (
+        event.key.length === 1 &&
+        modeIndex >= 0 &&
+        modeIndex < CLUSTER_MODES.length
+      ) {
+        event.preventDefault()
+        switchMode(CLUSTER_MODES[modeIndex])
+        return
+      }
+
+      if (event.key === '/') {
+        event.preventDefault()
+        setRawQuery((prev) =>
+          prev.endsWith('/') ? prev : prev ? `${prev} /` : '/',
+        )
+        searchInputRef.current?.focus()
+        return
+      }
+
+      if (event.key === 'm') {
+        event.preventDefault()
+        setManageOpen(true)
+        return
+      }
+
+      if (event.key === 'c') {
+        event.preventDefault()
+        setCaptureOpen(true)
+        return
+      }
+
+      if (showDirectory && directoryItems.length > 0) {
+        const clamped = Math.min(
+          Math.max(focusedDirectoryIndex, 0),
+          directoryItems.length - 1,
+        )
+        if (event.key === 'ArrowRight') {
+          event.preventDefault()
+          focusDirectoryByKeyboard(
+            Math.min(clamped + 1, directoryItems.length - 1),
+          )
+          return
+        }
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault()
+          focusDirectoryByKeyboard(Math.max(clamped - 1, 0))
+          return
+        }
+        if (event.key === 'ArrowDown' || event.key === 'j') {
+          event.preventDefault()
+          const cols = getDirectoryColumns()
+          focusDirectoryByKeyboard(
+            Math.min(clamped + cols, directoryItems.length - 1),
+          )
+          return
+        }
+        if (event.key === 'ArrowUp' || event.key === 'k') {
+          event.preventDefault()
+          const cols = getDirectoryColumns()
+          focusDirectoryByKeyboard(Math.max(clamped - cols, 0))
+          return
+        }
+        if (event.key === 'Enter') {
+          const item = directoryItems[clamped]
+          if (item) {
+            event.preventDefault()
+            setSelectedEntity({
+              id: item.id,
+              type: item.type,
+              name: item.name,
+              slug: item.slug,
+            })
+            setRawQuery('')
+          }
+          return
+        }
+      }
+
+      if (event.key === 'j' || event.key === 'ArrowDown') {
+        if (orderedVisibleIds.length === 0) return
+        event.preventDefault()
+        const idx =
+          focusedId !== null ? orderedVisibleIds.indexOf(focusedId) : -1
+        const next =
+          orderedVisibleIds[Math.min(idx + 1, orderedVisibleIds.length - 1)]
+        if (next !== undefined) focusRowByKeyboard(next)
+        return
+      }
+
+      if (event.key === 'k' || event.key === 'ArrowUp') {
+        if (orderedVisibleIds.length === 0) return
+        event.preventDefault()
+        const idx =
+          focusedId !== null ? orderedVisibleIds.indexOf(focusedId) : 0
+        const prev = orderedVisibleIds[Math.max(idx - 1, 0)]
+        if (prev !== undefined) focusRowByKeyboard(prev)
+        return
+      }
+
+      const activeSnippet =
+        focusedId !== null
+          ? (snippets.find((s) => s.id === focusedId) ?? null)
+          : null
+
+      if (event.key === 'l' && activeSnippet) {
+        event.preventDefault()
+        setActivePopover({
+          kind: 'chip',
+          snippetId: activeSnippet.id,
+          tag: null,
+        })
+        return
+      }
+
+      if (event.key === 't' && activeSnippet) {
+        event.preventDefault()
+        setActivePopover({ kind: 'meta', snippetId: activeSnippet.id })
+        return
+      }
+
+      if (
+        event.key === 'r' &&
+        activeSnippet &&
+        activeSnippet.kind === 'thread'
+      ) {
+        event.preventDefault()
+        toggleThread(activeSnippet)
+        return
+      }
+
+      if (event.key === 'a' && activeSnippet) {
+        event.preventDefault()
+        toggleArchive(activeSnippet)
+        return
+      }
+
+      if (event.key.length === 1 && /^[a-z0-9]$/i.test(event.key)) {
+        searchInputRef.current?.focus()
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+
+  const captureInitialTags = selectedEntity
+    ? [
+        selectedEntity,
+        ...pinnedTags.filter(
+          (t) =>
+            !(t.type === selectedEntity.type && t.id === selectedEntity.id),
+        ),
+      ]
+    : pinnedTags
+
+  const footerStatus =
+    showDirectory && entityMode
+      ? `${directoryItems.length} ${PLURAL_ENTITY[entityMode].toLowerCase()}`
+      : semanticLoading
+        ? `${filtered.length} exact · searching semantically...`
+        : semanticExtraSnippets.length > 0
+          ? `${filtered.length + semanticExtraSnippets.length} matches (${semanticExtraSnippets.length} semantic)`
+          : applyDateWindow && dateSlice.remainingCount > 0
+            ? `Showing ${dateSlice.visible.length} of ${filtered.length} snippets (past ${daysVisible}d)`
+            : `${filtered.length} snippet${filtered.length === 1 ? '' : 's'}`
+
+  return (
+    <div
+      data-tauri-drag-region
+      onMouseDown={handleWindowBorderMouseDown}
+      style={{ minHeight: '100dvh', paddingBottom: 68 }}
+    >
+      <div
+        data-tauri-drag-region
+        onMouseDown={handleWindowBorderMouseDown}
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 32,
+          zIndex: 40,
+          background: 'var(--bg)',
+        }}
+      />
+      <main
+        style={{
+          maxWidth: 860,
+          margin: '0px auto',
+          padding: '0px 24px 24px',
+        }}
+      >
+        <header
+          ref={headerRef}
+          data-tauri-drag-region
+          onMouseDown={handleWindowBorderMouseDown}
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 25,
+            background: 'var(--bg)',
+            paddingTop: 32,
+          }}
+        >
+          <SearchBar
+            inputRef={searchInputRef}
+            rawQuery={rawQuery}
+            pinnedTags={pinnedTags}
+            allEntities={allEntities}
+            onQueryChange={setRawQuery}
+            onPinTag={pinTag}
+            onUnpinTag={unpinTag}
+            onClearAll={() => {
+              setRawQuery('')
+              setPinnedTags([])
+            }}
+            onSubmitTopDirectory={
+              showDirectory && directoryItems[0]
+                ? () => {
+                    const top = directoryItems[0]!
+                    setSelectedEntity({
+                      id: top.id,
+                      type: top.type,
+                      name: top.name,
+                      slug: top.slug,
+                    })
+                    setRawQuery('')
+                  }
+                : undefined
+            }
+          />
+
+          <ClusterTabs
+            clusterMode={clusterMode}
+            openThreadCount={openThreadCount}
+            inboxCount={inboxCount}
+            onSelectMode={switchMode}
+            onOpenCapture={() => setCaptureOpen(true)}
+          />
+
+          {selectedEntity && entityMode && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 0px 8px',
+                borderBottom: '1px solid var(--border)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 10,
+                }}
+              >
+                <styled.button
+                  type="button"
+                  onClick={() => setSelectedEntity(null)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface)',
+                    color: 'var(--fg-secondary)',
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    '&:hover': {
+                      background: 'var(--surface-hover)',
+                      color: 'var(--fg)',
+                    },
+                  }}
+                >
+                  <ArrowLeft size={12} strokeWidth={1.75} />
+                  <span>All {PLURAL_ENTITY[entityMode]}</span>
+                </styled.button>
+                <span style={{ fontSize: 14, fontWeight: 600 }}>
+                  {selectedEntity.name}
+                </span>
+              </div>
+              <span style={{ fontSize: 12, color: 'var(--fg-dim)' }}>
+                {filtered.length} snippet{filtered.length === 1 ? '' : 's'}
+              </span>
+            </div>
+          )}
+        </header>
+
+        {showDirectory && entityMode ? (
+          <EntityPickerView
+            type={entityMode}
+            items={directoryItems}
+            focusedIndex={Math.min(
+              Math.max(focusedDirectoryIndex, 0),
+              Math.max(0, directoryItems.length - 1),
+            )}
+            gridRef={directoryGridRef}
+            showExpandedAll={showExpandedAll}
+            onSelect={(tag) => {
+              setSelectedEntity(tag)
+              setRawQuery('')
+            }}
+            onHoverIndex={handleDirectoryPointerMove}
+            onToggleExpandedAll={() => setShowExpandedAll((v) => !v)}
+          />
+        ) : (
+          <div style={{ marginTop: 4 }}>
+            {entityMode && showExpandedAll && !selectedEntity && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  paddingTop: 10,
+                }}
+              >
+                <styled.button
+                  type="button"
+                  onClick={() => setShowExpandedAll(false)}
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'transparent',
+                    color: 'var(--fg-secondary)',
+                    fontSize: 11,
+                    cursor: 'pointer',
+                    '&:hover': {
+                      background: 'var(--surface-hover)',
+                      color: 'var(--fg)',
+                    },
+                  }}
+                >
+                  Back to picker
+                </styled.button>
+              </div>
+            )}
+
+            {clusterMode === 'logbook' && archivedSnippets.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  paddingTop: 10,
+                }}
+              >
+                <styled.button
+                  type="button"
+                  onClick={emptyLogbook}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'transparent',
+                    color: 'var(--danger)',
+                    fontSize: 11,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    '&:hover': {
+                      background: 'var(--surface-hover)',
+                    },
+                  }}
+                >
+                  Empty Logbook
+                </styled.button>
+              </div>
+            )}
+
+            {clusters.length === 0 ? (
+              <div
+                style={{
+                  padding: '40px 0px',
+                  textAlign: 'center',
+                  color: 'var(--fg-dim)',
+                  fontSize: 13,
+                }}
+              >
+                {semanticLoading
+                  ? 'Searching semantically...'
+                  : applyDateWindow && dateSlice.remainingCount > 0
+                    ? 'No snippets in this date range.'
+                    : 'No snippets match this view.'}
+              </div>
+            ) : (
+              clusters.map((group) => (
+                <section key={group.key}>
+                  <styled.button
+                    type="button"
+                    onClick={() => {
+                      if (group.entityType && group.entityId) {
+                        const match = allEntities.find(
+                          (e) =>
+                            e.type === group.entityType &&
+                            e.id === group.entityId,
+                        )
+                        if (match) {
+                          setSelectedEntity({
+                            id: match.id,
+                            type: match.type,
+                            name: match.name,
+                            slug: match.slug,
+                          })
+                        }
+                      }
+                    }}
+                    style={{
+                      position: 'sticky',
+                      top: headerHeight,
+                      zIndex: 14,
+                      background: 'var(--bg)',
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '14px 10px 6px',
+                      border: 'none',
+                      borderBottom: '1px solid var(--border)',
+                      color: 'var(--fg-secondary)',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      letterSpacing: 0.6,
+                      textTransform: 'uppercase',
+                      cursor: group.entityType ? 'pointer' : 'default',
+                      '&:hover': { color: 'var(--fg)' },
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <span>{group.label}</span>
+                      {group.subtitle && (
+                        <span
+                          style={{
+                            color: 'var(--fg-dim)',
+                            fontWeight: 400,
+                            textTransform: 'none',
+                            letterSpacing: 0,
+                          }}
+                        >
+                          {group.subtitle}
+                        </span>
+                      )}
+                    </span>
+                    <span style={{ color: 'var(--fg-dim)', fontWeight: 500 }}>
+                      {group.items.length}
+                    </span>
+                  </styled.button>
+
+                  <div style={{ paddingTop: 4 }}>
+                    {group.items.map((snippet) => (
+                      <SnippetRow
+                        key={`${group.key}:${snippet.id}`}
+                        snippet={snippet}
+                        focused={focusedId === snippet.id}
+                        scrollMarginTop={headerHeight + 48}
+                        findQuery={searchQuery}
+                        semanticScore={semanticScoreById.get(snippet.id)}
+                        hiddenClusterEntity={
+                          selectedEntity
+                            ? {
+                                type: selectedEntity.type,
+                                id: selectedEntity.id,
+                              }
+                            : group.entityType && group.entityId
+                              ? { type: group.entityType, id: group.entityId }
+                              : undefined
+                        }
+                        allEntities={allEntities}
+                        activePopover={activePopover}
+                        onFocus={() => setFocusedId(snippet.id)}
+                        onPointerMove={(x, y) =>
+                          handleRowPointerMove(snippet.id, x, y)
+                        }
+                        onOpenChipPopover={(tag) =>
+                          setActivePopover({
+                            kind: 'chip',
+                            snippetId: snippet.id,
+                            tag,
+                          })
+                        }
+                        onOpenMetaPopover={() =>
+                          setActivePopover({
+                            kind: 'meta',
+                            snippetId: snippet.id,
+                          })
+                        }
+                        onClosePopover={() => setActivePopover(null)}
+                        onToggleThread={() => toggleThread(snippet)}
+                        onEditBody={(body) =>
+                          runSnippetUpdate(
+                            snippet,
+                            { body },
+                            { id: snippet.id, body },
+                          )
+                        }
+                        onMoveTag={(from, to) => moveTag(snippet, from, to)}
+                        onAddTag={(to) => addTag(snippet, to)}
+                        onRemoveTag={(tag) => removeTag(snippet, tag)}
+                        onFilterTag={pinTag}
+                        onChangeKind={(kind) =>
+                          runSnippetUpdate(
+                            snippet,
+                            {
+                              kind,
+                              ...(kind !== 'thread'
+                                ? { status: 'open', resolvedAt: null }
+                                : {}),
+                            },
+                            { id: snippet.id, kind },
+                          )
+                        }
+                        onToggleArchive={() => toggleArchive(snippet)}
+                        onDelete={() =>
+                          snippet.archivedAt
+                            ? deleteSnippet(snippet)
+                            : toggleArchive(snippet)
+                        }
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))
+            )}
+
+            {applyDateWindow && dateSlice.remainingCount > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  padding: '20px 0px 8px',
+                }}
+              >
+                <styled.button
+                  type="button"
+                  onClick={() => setDaysVisible(dateSlice.nextDaysStep)}
+                  style={{
+                    padding: '7px 16px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--surface)',
+                    color: 'var(--fg-secondary)',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    '&:hover': {
+                      background: 'var(--surface-hover)',
+                      color: 'var(--fg)',
+                    },
+                  }}
+                >
+                  Load more (+2 months · {dateSlice.remainingCount} earlier)
+                </styled.button>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      <footer
+        style={{
+          position: 'fixed',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          zIndex: 25,
+          background: 'var(--bg)',
+          borderTop: '1px solid var(--border)',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: 860,
+            margin: '0px auto',
+            padding: '8px 24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span style={{ fontSize: 12, color: 'var(--fg-dim)' }}>
+            {footerStatus}
+          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <styled.button
+              type="button"
+              aria-label="Sync"
+              title={syncing ? 'Syncing...' : 'Sync now'}
+              disabled={syncing}
+              onClick={() => triggerSync(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 30,
+                height: 30,
+                borderRadius: 7,
+                border: 'none',
+                background: 'transparent',
+                color: syncing ? 'var(--accent)' : 'var(--fg-secondary)',
+                cursor: syncing ? 'default' : 'pointer',
+                '&:hover': {
+                  background: 'var(--surface-hover)',
+                  color: 'var(--fg)',
+                },
+              }}
+            >
+              <RefreshCw
+                size={14}
+                strokeWidth={1.75}
+                style={
+                  syncing
+                    ? { animation: 'sb-spin 0.9s linear infinite' }
+                    : undefined
+                }
+              />
+            </styled.button>
+            <styled.button
+              type="button"
+              aria-label="Settings"
+              title="Settings (m)"
+              onClick={() => setManageOpen(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 30,
+                height: 30,
+                borderRadius: 7,
+                border: 'none',
+                background: manageOpen
+                  ? 'var(--surface-active)'
+                  : 'transparent',
+                color: manageOpen ? 'var(--fg)' : 'var(--fg-secondary)',
+                cursor: 'pointer',
+                '&:hover': {
+                  background: 'var(--surface-hover)',
+                  color: 'var(--fg)',
+                },
+              }}
+            >
+              <SlidersHorizontal size={15} strokeWidth={1.75} />
+            </styled.button>
+            <styled.button
+              type="button"
+              aria-label="Shortcuts"
+              title="Shortcuts (?)"
+              onClick={() => setShortcutsOpen(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 30,
+                height: 30,
+                borderRadius: 7,
+                border: 'none',
+                background: shortcutsOpen
+                  ? 'var(--surface-active)'
+                  : 'transparent',
+                color: shortcutsOpen ? 'var(--fg)' : 'var(--fg-secondary)',
+                cursor: 'pointer',
+                '&:hover': {
+                  background: 'var(--surface-hover)',
+                  color: 'var(--fg)',
+                },
+              }}
+            >
+              <CircleHelp size={15} strokeWidth={1.75} />
+            </styled.button>
+          </div>
+        </div>
+      </footer>
+
+      {captureOpen && (
+        <CapturePopover
+          initialTags={captureInitialTags}
+          allEntities={allEntities}
+          onSubmit={captureSnippet}
+          onClose={() => setCaptureOpen(false)}
+        />
+      )}
+
+      {manageOpen && (
+        <ManagePopover
+          allEntities={allEntities}
+          totalSnippets={snippets.length}
+          activeTheme={activeTheme}
+          themePreference={themePref}
+          embeddedCount={embeddedCount}
+          backfilling={backfilling}
+          onBackfillEmbeddings={() => {
+            setBackfilling(true)
+            void client
+              .call('backfill-embeddings')
+              .catch((err) => console.warn('backfill-embeddings failed', err))
+              .finally(() => setBackfilling(false))
+          }}
+          syncStatus={syncStatus}
+          syncing={syncing}
+          syncError={syncError}
+          onSyncNow={() => triggerSync(true)}
+          onFullRepair={() => {
+            if (syncingRef.current) return
+            syncingRef.current = true
+            setSyncing(true)
+            setSyncError(null)
+            void client
+              .call('sync-oplog', { action: 'rebuild' })
+              .then((res) =>
+                setSyncStatus({
+                  enabled: res.enabled,
+                  cloudUrl: res.cloudUrl,
+                  lastPulledSeq: res.lastPulledSeq,
+                  totalOps: res.totalOps,
+                  files: res.files.length,
+                  bytes: res.totalBytes,
+                }),
+              )
+              .catch((err) =>
+                setSyncError(err instanceof Error ? err.message : String(err)),
+              )
+              .finally(() => {
+                syncingRef.current = false
+                setSyncing(false)
+              })
+          }}
+          onSaveCloudConfig={(url, token) => {
+            setSyncing(true)
+            setSyncError(null)
+            void client
+              .call('sync-oplog', { action: 'config-save', url, token })
+              .then((res) =>
+                setSyncStatus({
+                  enabled: res.enabled,
+                  cloudUrl: res.cloudUrl,
+                  lastPulledSeq: res.lastPulledSeq,
+                  totalOps: res.totalOps,
+                  files: res.files.length,
+                  bytes: res.totalBytes,
+                }),
+              )
+              .catch((err) =>
+                setSyncError(err instanceof Error ? err.message : String(err)),
+              )
+              .finally(() => setSyncing(false))
+          }}
+          onClearCloudConfig={() => {
+            setSyncError(null)
+            void client
+              .call('sync-oplog', { action: 'config-clear' })
+              .then((res) =>
+                setSyncStatus({
+                  enabled: res.enabled,
+                  cloudUrl: res.cloudUrl,
+                  lastPulledSeq: res.lastPulledSeq,
+                  totalOps: res.totalOps,
+                  files: res.files.length,
+                  bytes: res.totalBytes,
+                }),
+              )
+              .catch((err) =>
+                setSyncError(err instanceof Error ? err.message : String(err)),
+              )
+          }}
+          onUpsertEntity={upsertEntity}
+          onDeleteEntity={deleteEntity}
+          onFilterTag={pinTag}
+          onChangeThemePreference={updateThemePreference}
+          onClose={() => setManageOpen(false)}
+        />
+      )}
+
+      {shortcutsOpen && (
+        <ShortcutsPopover onClose={() => setShortcutsOpen(false)} />
+      )}
+    </div>
+  )
+}
+
+const App = ({ basedClient }: { basedClient: BasedClient }) => (
+  <Provider client={basedClient}>
+    <BrainApp />
+  </Provider>
+)
+
+export default App

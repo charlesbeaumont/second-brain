@@ -1,0 +1,504 @@
+import type { BasedTestFunction } from '@based'
+
+export default (async (based, t) => {
+  const run = `ui${Date.now()}`
+  const url = `http://127.0.0.1:${based.server.port}/`
+  const day = 86_400_000
+
+  const personA = await based.call('upsert-entity', {
+    type: 'person',
+    name: `Nora ${run}`,
+  })
+  const topicA = await based.call('upsert-entity', {
+    type: 'topic',
+    name: `CheckTopic ${run}`,
+  })
+  const projectOld = await based.call('upsert-entity', {
+    type: 'project',
+    name: `OldProj ${run}`,
+  })
+  const projectNew = await based.call('upsert-entity', {
+    type: 'project',
+    name: `NewProj ${run}`,
+  })
+
+  const threadRes = await based.call('capture-snippet', {
+    body: `${run} Raise **pricing** rollout with Nora — see [Linear](https://linear.app) and https://example.com/spec`,
+    kind: 'thread',
+    people: [personA.id],
+    projects: [projectOld.id],
+    capturedAt: Date.now() - day,
+  })
+
+  const olderRes = await based.call('capture-snippet', {
+    body: `${run} Older note from six weeks ago about latency`,
+    kind: 'thought',
+    capturedAt: Date.now() - 45 * day,
+  })
+
+  const page = await based.browser.open(url)
+  await page.waitFor('BrainApp')
+  await page.waitFor('SnippetRow', `${run} Raise pricing`)
+
+  await t.test(
+    'Date view shows past 30 days grouped by week and Load more adds 2 months',
+    async () => {
+      const beforeLoad = await page.exec(
+        ({ select }, recent, older) => {
+          const row = select('SnippetRow', recent)[0]
+          const links = Array.from(row?.querySelectorAll('a') ?? []).map(
+            (a) => ({
+              text: a.textContent,
+              href: a.getAttribute('href'),
+              target: a.getAttribute('target'),
+            }),
+          )
+          const strongs = Array.from(row?.querySelectorAll('strong') ?? []).map(
+            (s) => s.textContent,
+          )
+          return {
+            recent: select('SnippetRow', recent).length,
+            older: select('SnippetRow', older).length,
+            loadMore: select('button', 'Load more').length,
+            links,
+            strongs,
+          }
+        },
+        `${run} Raise`,
+        `${run} Older note`,
+      )
+      t.equal(beforeLoad.recent, 1)
+      t.equal(beforeLoad.older, 0)
+      t.ok(beforeLoad.loadMore >= 1)
+      t.deepEqual(beforeLoad.strongs, ['pricing'])
+      t.equal(beforeLoad.links.length, 2)
+      t.equal(beforeLoad.links[0]?.text, 'Linear')
+      t.equal(beforeLoad.links[0]?.href, 'https://linear.app')
+      t.equal(beforeLoad.links[0]?.target, '_blank')
+      t.equal(beforeLoad.links[1]?.href, 'https://example.com/spec')
+      t.equal(beforeLoad.links[1]?.target, '_blank')
+
+      await page.click('button', 'Load more')
+      await page.waitFor('SnippetRow', `${run} Older note`)
+    },
+  )
+
+  await t.test(
+    'unified search matches wording directly and /tag pins a chip; People shows entity picker',
+    async () => {
+      await page.type('SearchBar input', 'six weeks ago')
+      await page.until(
+        ({ select }, keep, drop) =>
+          select('SnippetRow', keep).length === 1 &&
+          select('SnippetRow', drop).length === 0,
+        'unified search filters snippet text across all dates',
+        `${run} Older note`,
+        `${run} Raise pricing`,
+      )
+
+      await page.type('SearchBar input', `/Nora ${run}`)
+      await page.click('SearchBar button', `Nora ${run}`)
+      await page.until(
+        ({ select }, keep, drop) =>
+          select('SnippetRow', keep).length === 1 &&
+          select('SnippetRow', drop).length === 0,
+        'slash tag pin filters to Nora',
+        `${run} Raise pricing`,
+        `${run} Older note`,
+      )
+
+      await page.exec(({ select }) => {
+        const clearBtn = select('SearchBar button', 'Clear')[0] as
+          | HTMLButtonElement
+          | undefined
+        clearBtn?.click()
+      })
+
+      await page.click('ClusterTabs button', 'People')
+      await page.waitFor('EntityPickerView')
+      await page.click('EntityPickerView button', `Nora ${run}`)
+      await page.until(
+        ({ select }, keep, drop) =>
+          select('SnippetRow', keep).length === 1 &&
+          select('SnippetRow', drop).length === 0,
+        'selecting Nora from entity picker drills into her snippets',
+        `${run} Raise pricing`,
+        `${run} Older note`,
+      )
+
+      await page.click('ClusterTabs button', 'Date')
+      await page.waitFor('SnippetRow', `${run} Raise pricing`)
+    },
+  )
+
+  await t.test(
+    'clicking a right-aligned chip moves a snippet to another project',
+    async () => {
+      await page.click('SnippetRow button', `OldProj ${run}`)
+      await page.waitFor('ChipPopover')
+      await page.type('ChipPopover input', `NewProj ${run}`)
+      await page.click('ChipPopover button', `NewProj ${run}`)
+
+      await page.until(
+        ({ select }, newName, oldName) =>
+          select('SnippetRow button', newName).length >= 1 &&
+          select('SnippetRow button', oldName).length === 0 &&
+          select('ChipPopover').length === 0,
+        'chip swapped in UI',
+        `NewProj ${run}`,
+        `OldProj ${run}`,
+      )
+
+      const updated = await t.until(
+        based.db.query('snippet', threadRes.id).include('projects.id'),
+        (n) => n?.projects.length === 1 && n.projects[0]?.id === projectNew.id,
+        'project move persisted in db',
+      )
+      t.equal(updated.projects[0]?.id, projectNew.id)
+    },
+  )
+
+  await t.test(
+    'multi-toggle tag checklist stays open across multiple toggles until closed',
+    async () => {
+      await page.exec(({ select }) => {
+        const btn = select('button', 'Load more')[0] as
+          | HTMLButtonElement
+          | undefined
+        btn?.click()
+      })
+      await page.waitFor('SnippetRow', `${run} Older note`)
+      await page.exec(({ select }, target) => {
+        const row = select('SnippetRow', target)[0] as HTMLElement | undefined
+        row?.click()
+      }, `${run} Older note`)
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'l',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+
+      await page.waitFor('ChipPopover')
+      await page.type('ChipPopover input', `CheckTopic ${run}`)
+      await page.waitFor('ChipPopover button', `CheckTopic ${run}`)
+      await page.click('ChipPopover button', `CheckTopic ${run}`)
+      await page.waitFor('ChipPopover')
+
+      await page.type('ChipPopover input', `Nora ${run}`)
+      await page.waitFor('ChipPopover button', `Nora ${run}`)
+      await page.click('ChipPopover button', `Nora ${run}`)
+      await page.waitFor('ChipPopover')
+
+      await page.exec(({ select }) => {
+        const input = select('ChipPopover input')[0]
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.until(
+        ({ select }) => select('ChipPopover').length === 0,
+        'checklist closed on Escape',
+      )
+
+      const tagged = await t.until(
+        based.db
+          .query('snippet', olderRes.id)
+          .include('people.id', 'topics.id'),
+        (n) =>
+          Boolean(
+            n?.topics.some((tp) => tp.id === topicA.id) &&
+            n?.people.some((p) => p.id === personA.id),
+          ),
+        'multi-toggle labels persisted in db',
+      )
+      t.equal(tagged.topics.length, 1)
+      t.equal(tagged.people.length, 1)
+    },
+  )
+
+  await t.test(
+    'radar dot resolves thread and New button opens CapturePopover',
+    async () => {
+      const capturedBody = `${run} Directe gedachte vanuit capture popover`
+
+      await page.until(
+        ({ select }, marker: string) => {
+          const row = select('SnippetRow', marker)[0]
+          const dot = row?.querySelector(
+            'button[aria-label="Resolve thread"]',
+          ) as HTMLButtonElement | null
+          if (!dot) return false
+          dot.click()
+          return true
+        },
+        'clicked resolve thread dot',
+        `${run} Raise pricing`,
+      )
+
+      await page.click('ClusterTabs button', 'New')
+      await page.waitFor('CapturePopover')
+      await page.type('CapturePopover textarea', capturedBody)
+      await page.click('CapturePopover button', 'Capture')
+      await page.waitFor('SnippetRow', capturedBody)
+
+      const resolved = await t.until(
+        based.db.query('snippet', threadRes.id).include('status', 'resolvedAt'),
+        (n) => n?.status === 'resolved',
+        'thread resolved in db',
+      )
+      t.ok(typeof resolved.resolvedAt === 'number' && resolved.resolvedAt > 0)
+
+      const saved = await t.until(
+        based.query('snippets', { q: 'Directe' }),
+        (rows) =>
+          rows.some(
+            (r) => r.body.normalize('NFC') === capturedBody.normalize('NFC'),
+          ),
+        'capture popover persisted verbatim',
+      )
+      t.ok(saved.some((r) => r.unassigned === true))
+      t.ok(olderRes.id > 0)
+    },
+  )
+
+  await t.test(
+    'sticky footer icons open Settings (Settings, Taxonomy, Appearance) and Shortcuts popovers',
+    async () => {
+      const addedTopic = `TopicMgmt ${run}`
+
+      await page.click('footer button[aria-label="Shortcuts"]')
+      await page.waitFor('ShortcutsPopover')
+      const hasOldHint = await page.exec(
+        ({ select }) => select('ShortcutsPopover', 'click chip to move').length,
+      )
+      t.equal(hasOldHint, 0)
+      await page.click('ShortcutsPopover button[aria-label="Close shortcuts"]')
+
+      await page.click('footer button[aria-label="Settings"]')
+      await page.waitFor('ManagePopover')
+
+      // Settings tab shows Cloudflare Sync + Semantic Search Index
+      const hasSyncAndIndex = await page.exec(
+        ({ select }) =>
+          select('ManagePopover', 'Cloudflare Sync').length >= 1 &&
+          select('ManagePopover', 'Semantic Search Index').length >= 1,
+      )
+      t.equal(hasSyncAndIndex, true)
+
+      // Taxonomy tab combines People, Projects, Topics into one tab
+      await page.click('ManagePopover button', 'Taxonomy')
+      await page.click('ManagePopover button', 'Topics')
+      await page.type(
+        'ManagePopover input[placeholder="Add topic..."]',
+        addedTopic,
+      )
+      await page.click('ManagePopover button', 'Add')
+      await page.until(
+        ({ select }, name) => select('ManagePopover button', name).length >= 1,
+        'new topic listed in taxonomy tab',
+        addedTopic,
+      )
+
+      // Appearance tab (formerly Theme) has no bottom sync/index bar
+      await page.click('ManagePopover button', 'Appearance')
+      const hasSyncOnAppearance = await page.exec(
+        ({ select }) => select('ManagePopover', 'Cloudflare Sync').length,
+      )
+      t.equal(hasSyncOnAppearance, 0)
+      await page.click('ManagePopover button', 'Catppuccin Latte')
+
+      const appliedBg = await page.exec(({ window }) =>
+        window.document.documentElement.style.getPropertyValue('--bg').trim(),
+      )
+      t.equal(appliedBg, '#EFF1F5')
+
+      const createdTopic = await t.until(
+        based.db.query('topic', { slug: `topicmgmt-${run}` }),
+        (node) => node?.name === addedTopic,
+        'topic created from Taxonomy tab persisted in db',
+      )
+      t.equal(createdTopic.name, addedTopic)
+      await page.click('ManagePopover button', 'Esc')
+    },
+  )
+
+  await t.test(
+    'shows creation date, supports single-click invisible inline edit, sorts open threads by date, and arrow-navigates entity picker',
+    async () => {
+      // Seed two open threads with explicit distinct dates to verify date ordering
+      const olderThread = await based.call('capture-snippet', {
+        body: `${run} Thread older date`,
+        kind: 'thread',
+        capturedAt: Date.now() - 10 * day,
+      })
+      const newerThread = await based.call('capture-snippet', {
+        body: `${run} Thread newer date`,
+        kind: 'thread',
+        capturedAt: Date.now() - 2 * day,
+      })
+
+      await page.click('ClusterTabs button', 'Threads')
+      await page.waitFor('SnippetRow', `${run} Thread newer date`)
+
+      const threadOrder = await page.exec(
+        ({ select }, newer, older) => {
+          const rows = select('SnippetRow')
+          const texts = rows.map((r) => r.textContent ?? '')
+          const newerIdx = texts.findIndex((txt) => txt.includes(newer))
+          const olderIdx = texts.findIndex((txt) => txt.includes(older))
+          const hasDate = Boolean(
+            rows[newerIdx]?.querySelector('[data-snippet-date]')?.textContent,
+          )
+          return { newerIdx, olderIdx, hasDate }
+        },
+        `${run} Thread newer date`,
+        `${run} Thread older date`,
+      )
+      t.ok(threadOrder.newerIdx >= 0 && threadOrder.olderIdx >= 0)
+      t.ok(threadOrder.newerIdx < threadOrder.olderIdx)
+      t.equal(threadOrder.hasDate, true)
+
+      // Single click on snippet body opens invisible borderless inline textarea & Enter saves
+      await page.exec(({ select }, target) => {
+        const row = select('SnippetRow', target)[0]
+        const body = row?.querySelector('[data-snippet-body]') as
+          | HTMLElement
+          | undefined
+        body?.click()
+      }, `${run} Thread newer date`)
+
+      await page.until(
+        ({ select }) => select('SnippetRow textarea').length === 1,
+        'single click activates inline textarea',
+      )
+      const borderStyle = await page.exec(({ select }) => {
+        const ta = select('SnippetRow textarea')[0] as HTMLElement | undefined
+        return ta?.style.border ?? ''
+      })
+      t.ok(borderStyle === 'none' || borderStyle === '')
+
+      const editedText = `${run} Thread newer date edited inline`
+      await page.type('SnippetRow textarea', editedText)
+      await page.exec(({ select }) => {
+        const ta = select('SnippetRow textarea')[0]
+        ta?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+
+      const savedEdit = await t.until(
+        based.db.query('snippet', newerThread.id).include('body'),
+        (n) => n?.body === editedText,
+        'inline edit persisted in db',
+      )
+      t.equal(savedEdit.body, editedText)
+      t.ok(olderThread.id > 0)
+
+      // Arrow-key navigation on Projects entity picker + Enter opens focused project
+      await page.click('ClusterTabs button', 'Projects')
+      await page.waitFor('EntityPickerView')
+      const targetName = await page.exec(({ window, select }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'ArrowRight',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+        const cards = select('EntityPickerView [data-directory-index]')
+        const second = cards[1] as HTMLElement | undefined
+        return second?.querySelector('div div')?.textContent ?? ''
+      })
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.until(
+        ({ select }) => select('EntityPickerView').length === 0,
+        'Enter opens selected entity from picker',
+      )
+      t.ok(targetName.length > 0)
+
+      // Cmd+Backspace while editing archives to Logbook; Cmd+Backspace inside Logbook deletes permanently
+      const deletable = await based.call('capture-snippet', {
+        body: `${run} Archive then delete via Cmd+Backspace`,
+        kind: 'thought',
+      })
+      await page.click('ClusterTabs button', 'Date')
+      await page.waitFor(
+        'SnippetRow',
+        `${run} Archive then delete via Cmd+Backspace`,
+      )
+      await page.exec(({ select }, target) => {
+        const row = select('SnippetRow', target)[0]
+        const body = row?.querySelector('[data-snippet-body]') as
+          | HTMLElement
+          | undefined
+        body?.click()
+      }, `${run} Archive then delete via Cmd+Backspace`)
+      await page.until(
+        ({ select }) => select('SnippetRow textarea').length === 1,
+        'inline textarea active before Cmd+Backspace',
+      )
+      await page.exec(({ select }) => {
+        const ta = select('SnippetRow textarea')[0]
+        ta?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Backspace',
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await t.until(
+        based.db.query('snippet', deletable.id).include('archivedAt'),
+        (node) => typeof node?.archivedAt === 'number' && node.archivedAt > 0,
+        'Cmd+Backspace archived snippet to Logbook while inline editing',
+      )
+
+      // Switch to Logbook and press Cmd+Backspace to permanently delete
+      await page.click('ClusterTabs button', 'Logbook')
+      await page.waitFor(
+        'SnippetRow',
+        `${run} Archive then delete via Cmd+Backspace`,
+      )
+      await page.exec(({ select }, target) => {
+        const row = select('SnippetRow', target)[0] as HTMLElement | undefined
+        row?.click()
+      }, `${run} Archive then delete via Cmd+Backspace`)
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Backspace',
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await t.until(
+        based.db.query('snippet', deletable.id).include('id'),
+        (node) => node === null,
+        'Cmd+Backspace inside Logbook permanently deleted snippet in db',
+      )
+    },
+  )
+}) satisfies BasedTestFunction

@@ -1,0 +1,497 @@
+import type {
+  EntityType,
+  ProjectScope,
+  ProjectStatus,
+  SnippetKind,
+  ThreadStatus,
+} from './entities.js'
+
+export const CLUSTER_MODES = [
+  'inbox',
+  'date',
+  'person',
+  'project',
+  'topic',
+  'thread',
+  'logbook',
+] as const
+
+export type ClusterMode = (typeof CLUSTER_MODES)[number]
+
+export type EntityTag = {
+  id: number
+  type: EntityType
+  name: string
+  slug: string
+}
+
+export type EntitySummary = EntityTag & {
+  count: number
+  role?: string | null
+  description?: string | null
+  scope?: ProjectScope | null
+  status?: ProjectStatus | null
+  updatedAt?: number | null
+}
+
+export type SnippetView = {
+  id: number
+  body: string
+  kind: SnippetKind
+  status: ThreadStatus
+  resolvedAt?: number | null
+  archivedAt?: number | null
+  unassigned: boolean
+  createdAt?: number | null
+  updatedAt?: number | null
+  people: Array<{ id: number; name: string; slug: string }>
+  projects: Array<{ id: number; name: string; slug: string }>
+  topics: Array<{ id: number; name: string; slug: string }>
+}
+
+export type ClusterGroup = {
+  key: string
+  label: string
+  subtitle?: string
+  entityType?: EntityType
+  entityId?: number
+  items: SnippetView[]
+}
+
+export type DirectoryItem = EntitySummary & {
+  openThreadCount: number
+  latestAt: number
+}
+
+export const DAY_MS = 86_400_000
+
+const normalize = (value: string): string =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+
+export const getSnippetTags = (snippet: SnippetView): EntityTag[] => {
+  const tags: EntityTag[] = []
+  for (const p of snippet.people)
+    tags.push({ id: p.id, type: 'person', name: p.name, slug: p.slug })
+  for (const p of snippet.projects) {
+    tags.push({ id: p.id, type: 'project', name: p.name, slug: p.slug })
+  }
+  for (const t of snippet.topics)
+    tags.push({ id: t.id, type: 'topic', name: t.name, slug: t.slug })
+  return tags
+}
+
+export const hasTag = (
+  snippet: SnippetView,
+  target: { type: EntityType; id: number },
+): boolean => {
+  if (target.type === 'person')
+    return snippet.people.some((e) => e.id === target.id)
+  if (target.type === 'project')
+    return snippet.projects.some((e) => e.id === target.id)
+  return snippet.topics.some((e) => e.id === target.id)
+}
+
+export const startOfLocalDay = (ts: number): number => {
+  const d = new Date(ts)
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+}
+
+// Monday-start local calendar week
+export const startOfLocalWeek = (ts: number): number => {
+  const d = new Date(ts)
+  const day = d.getDay()
+  const diffToMonday = day === 0 ? 6 : day - 1
+  return new Date(
+    d.getFullYear(),
+    d.getMonth(),
+    d.getDate() - diffToMonday,
+  ).getTime()
+}
+
+const formatMonthDay = (ts: number, includeYear: boolean): string =>
+  new Date(ts).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  })
+
+export const weekBucket = (
+  ts: number | null | undefined,
+  now: number,
+): { key: string; label: string; subtitle?: string } => {
+  if (!ts) return { key: 'undated', label: 'Undated' }
+  const currentWeekStart = startOfLocalWeek(now)
+  const itemWeekStart = startOfLocalWeek(ts)
+  const itemWeekEnd = itemWeekStart + 6 * DAY_MS
+  const diffWeeks = Math.round(
+    (currentWeekStart - itemWeekStart) / (7 * DAY_MS),
+  )
+  const sameYear =
+    new Date(itemWeekStart).getFullYear() === new Date(now).getFullYear()
+  const rangeText = `${formatMonthDay(itemWeekStart, false)} – ${formatMonthDay(itemWeekEnd, !sameYear)}`
+
+  if (diffWeeks <= 0) {
+    return {
+      key: `week:${itemWeekStart}`,
+      label: 'This week',
+      subtitle: rangeText,
+    }
+  }
+  if (diffWeeks === 1) {
+    return {
+      key: `week:${itemWeekStart}`,
+      label: 'Last week',
+      subtitle: rangeText,
+    }
+  }
+  return {
+    key: `week:${itemWeekStart}`,
+    label: `Week of ${formatMonthDay(itemWeekStart, !sameYear)}`,
+    subtitle: rangeText,
+  }
+}
+
+export type ParsedSearch = {
+  textQuery: string
+  slashQuery: string
+  isSlashActive: boolean
+}
+
+export const parseSearchInput = (raw: string): ParsedSearch => {
+  const match = raw.match(/(?:^|\s)\/(.*)$/)
+  if (!match) {
+    return { textQuery: raw.trim(), slashQuery: '', isSlashActive: false }
+  }
+  const idx = match.index ?? 0
+  const textQuery = raw.slice(0, idx).trim()
+  return { textQuery, slashQuery: (match[1] ?? '').trim(), isSlashActive: true }
+}
+
+export const stripTrailingSlashToken = (raw: string): string => {
+  const match = raw.match(/(?:^|\s)\/(.*)$/)
+  if (!match) return raw
+  const idx = match.index ?? 0
+  return raw.slice(0, idx).trim()
+}
+
+export const rankEntities = <
+  T extends { name: string; slug: string; type: EntityType },
+>(
+  entities: T[],
+  rawQuery: string,
+): T[] => {
+  const q = normalize(rawQuery)
+  if (!q) return entities
+
+  const scored: Array<{ item: T; score: number }> = []
+  for (const item of entities) {
+    const name = normalize(item.name)
+    const slug = normalize(item.slug)
+    const type = item.type
+
+    let score = 0
+    if (name === q || slug === q) score = 120
+    else if (name.startsWith(q) || slug.startsWith(q)) score = 100
+    else if (type === q) score = 90
+    else if (name.split(/[\s\-_/]+/).some((w) => w.startsWith(q))) score = 80
+    else if (type.startsWith(q)) score = 70
+    else if (name.includes(q) || slug.includes(q)) score = 50
+
+    if (score > 0) scored.push({ item, score })
+  }
+
+  scored.sort(
+    (a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name),
+  )
+  return scored.map((entry) => entry.item)
+}
+
+export type FilterState = {
+  clusterMode: ClusterMode
+  searchQuery: string
+  pinnedTags: EntityTag[]
+  selectedEntity: EntityTag | null
+}
+
+const matchesTextOrTags = (snippet: SnippetView, q: string): boolean => {
+  if (normalize(snippet.body).includes(q)) return true
+  if (snippet.kind.startsWith(q)) return true
+  if (q === 'inbox' && snippet.unassigned) return true
+  for (const tag of getSnippetTags(snippet)) {
+    if (normalize(tag.name).includes(q) || normalize(tag.slug).includes(q))
+      return true
+  }
+  return false
+}
+
+export const filterSnippets = (
+  snippets: SnippetView[],
+  state: FilterState,
+): SnippetView[] => {
+  const q = normalize(state.searchQuery)
+
+  const out: SnippetView[] = []
+  for (const snippet of snippets) {
+    const isArchived = Boolean(snippet.archivedAt)
+    if (state.clusterMode === 'logbook') {
+      if (!isArchived) continue
+    } else if (isArchived) {
+      continue
+    }
+    if (state.selectedEntity && !hasTag(snippet, state.selectedEntity)) continue
+    let allPinnedMatch = true
+    for (const tag of state.pinnedTags) {
+      if (!hasTag(snippet, tag)) {
+        allPinnedMatch = false
+        break
+      }
+    }
+    if (!allPinnedMatch) continue
+    if (state.clusterMode === 'thread' && snippet.kind !== 'thread') continue
+    if (state.clusterMode === 'inbox' && !snippet.unassigned) continue
+    if (q && !matchesTextOrTags(snippet, q)) continue
+    out.push(snippet)
+  }
+  return out
+}
+
+export const sortClusterItems = (
+  items: SnippetView[],
+  prioritizeOpenThreads: boolean,
+): SnippetView[] =>
+  [...items].sort((a, b) => {
+    if (prioritizeOpenThreads) {
+      const aOpen = a.kind === 'thread' && a.status === 'open' ? 1 : 0
+      const bOpen = b.kind === 'thread' && b.status === 'open' ? 1 : 0
+      if (aOpen !== bOpen) return bOpen - aOpen
+    }
+    return (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.id - a.id
+  })
+
+export const sliceDateWindow = (
+  snippets: SnippetView[],
+  daysVisible: number,
+  now: number,
+): {
+  visible: SnippetView[]
+  remainingCount: number
+  nextDaysStep: number
+} => {
+  const sorted = sortClusterItems(snippets, false)
+  const todayStart = startOfLocalDay(now)
+  const cutoffMs = todayStart - (daysVisible - 1) * DAY_MS
+
+  const visible: SnippetView[] = []
+  let nextOlderTs: number | null = null
+
+  for (const snippet of sorted) {
+    const ts = snippet.createdAt ?? now
+    if (ts >= cutoffMs) {
+      visible.push(snippet)
+    } else if (nextOlderTs === null) {
+      nextOlderTs = ts
+    }
+  }
+
+  const remainingCount = sorted.length - visible.length
+  const stepDays = 60
+  let nextDaysStep = daysVisible + stepDays
+  if (nextOlderTs !== null) {
+    const daysAgo = Math.max(
+      0,
+      Math.floor((todayStart - startOfLocalDay(nextOlderTs)) / DAY_MS),
+    )
+    if (daysAgo >= nextDaysStep) {
+      const stepsNeeded = Math.ceil((daysAgo - daysVisible + 1) / stepDays)
+      nextDaysStep = daysVisible + stepsNeeded * stepDays
+    }
+  }
+
+  return { visible, remainingCount, nextDaysStep }
+}
+
+const entityRefsForMode = (
+  snippet: SnippetView,
+  mode: 'person' | 'project' | 'topic',
+): Array<{ id: number; name: string; slug: string }> => {
+  if (mode === 'person') return snippet.people
+  if (mode === 'project') return snippet.projects
+  return snippet.topics
+}
+
+export const buildEntityDirectory = (
+  allEntities: EntitySummary[],
+  snippets: SnippetView[],
+  type: EntityType,
+  rawQuery = '',
+): DirectoryItem[] => {
+  const openThreadsByEntity = new Map<number, number>()
+  const latestByEntity = new Map<number, number>()
+  const countByEntity = new Map<number, number>()
+
+  for (const snippet of snippets) {
+    if (snippet.archivedAt) continue
+    const refs = entityRefsForMode(snippet, type)
+    const ts = snippet.createdAt ?? 0
+    const isOpenThread = snippet.kind === 'thread' && snippet.status === 'open'
+    for (const ref of refs) {
+      countByEntity.set(ref.id, (countByEntity.get(ref.id) ?? 0) + 1)
+      if (isOpenThread) {
+        openThreadsByEntity.set(
+          ref.id,
+          (openThreadsByEntity.get(ref.id) ?? 0) + 1,
+        )
+      }
+      if (ts > (latestByEntity.get(ref.id) ?? 0)) latestByEntity.set(ref.id, ts)
+    }
+  }
+
+  const typedEntities = allEntities.filter((e) => e.type === type)
+  const ranked = rawQuery.trim()
+    ? rankEntities(typedEntities, rawQuery)
+    : typedEntities
+
+  const items: DirectoryItem[] = ranked.map((entity) => ({
+    ...entity,
+    count: countByEntity.get(entity.id) ?? entity.count,
+    openThreadCount: openThreadsByEntity.get(entity.id) ?? 0,
+    latestAt: latestByEntity.get(entity.id) ?? entity.updatedAt ?? 0,
+  }))
+
+  if (!rawQuery.trim()) {
+    items.sort(
+      (a, b) =>
+        b.openThreadCount - a.openThreadCount ||
+        b.count - a.count ||
+        a.name.localeCompare(b.name),
+    )
+  }
+
+  return items
+}
+
+export const clusterSnippets = (
+  snippets: SnippetView[],
+  mode: ClusterMode,
+  now: number,
+): ClusterGroup[] => {
+  if (mode === 'logbook') {
+    const items = [...snippets]
+      .filter((s) => Boolean(s.archivedAt))
+      .sort(
+        (a, b) =>
+          (b.archivedAt ?? b.createdAt ?? 0) -
+            (a.archivedAt ?? a.createdAt ?? 0) || b.id - a.id,
+      )
+    return items.length > 0 ? [{ key: 'logbook', label: 'Logbook', items }] : []
+  }
+
+  if (mode === 'inbox') {
+    const items = sortClusterItems(
+      snippets.filter((s) => s.unassigned),
+      false,
+    )
+    return items.length > 0 ? [{ key: 'inbox', label: 'Inbox', items }] : []
+  }
+
+  if (mode === 'date') {
+    const map = new Map<string, ClusterGroup>()
+    for (const snippet of sortClusterItems(snippets, false)) {
+      const bucket = weekBucket(snippet.createdAt, now)
+      const existing = map.get(bucket.key)
+      if (existing) existing.items.push(snippet)
+      else {
+        map.set(bucket.key, {
+          key: bucket.key,
+          label: bucket.label,
+          subtitle: bucket.subtitle,
+          items: [snippet],
+        })
+      }
+    }
+    return [...map.values()]
+  }
+
+  if (mode === 'thread') {
+    const open = sortClusterItems(
+      snippets.filter((s) => s.kind === 'thread' && s.status === 'open'),
+      false,
+    )
+    const resolved = sortClusterItems(
+      snippets.filter((s) => s.kind === 'thread' && s.status === 'resolved'),
+      false,
+    )
+    const groups: ClusterGroup[] = []
+    if (open.length > 0)
+      groups.push({ key: 'thread:open', label: 'Active threads', items: open })
+    if (resolved.length > 0) {
+      groups.push({
+        key: 'thread:resolved',
+        label: 'Resolved',
+        items: resolved,
+      })
+    }
+    return groups
+  }
+
+  const byEntity = new Map<
+    number,
+    { id: number; name: string; slug: string; items: SnippetView[] }
+  >()
+  const unassignedForMode: SnippetView[] = []
+
+  for (const snippet of snippets) {
+    const refs = entityRefsForMode(snippet, mode)
+    if (refs.length === 0) {
+      unassignedForMode.push(snippet)
+      continue
+    }
+    for (const ref of refs) {
+      const bucket = byEntity.get(ref.id)
+      if (bucket) bucket.items.push(snippet)
+      else
+        byEntity.set(ref.id, {
+          id: ref.id,
+          name: ref.name,
+          slug: ref.slug,
+          items: [snippet],
+        })
+    }
+  }
+
+  const entityGroups: ClusterGroup[] = []
+  for (const entry of byEntity.values()) {
+    entityGroups.push({
+      key: `${mode}:${entry.id}`,
+      label: entry.name,
+      entityType: mode,
+      entityId: entry.id,
+      items: sortClusterItems(entry.items, true),
+    })
+  }
+
+  entityGroups.sort((a, b) => {
+    const aOpen = a.items.filter(
+      (s) => s.kind === 'thread' && s.status === 'open',
+    ).length
+    const bOpen = b.items.filter(
+      (s) => s.kind === 'thread' && s.status === 'open',
+    ).length
+    if (aOpen !== bOpen) return bOpen - aOpen
+    return b.items.length - a.items.length || a.label.localeCompare(b.label)
+  })
+
+  if (unassignedForMode.length > 0) {
+    entityGroups.push({
+      key: `${mode}:unassigned`,
+      label: `No ${mode}`,
+      items: sortClusterItems(unassignedForMode, false),
+    })
+  }
+
+  return entityGroups
+}

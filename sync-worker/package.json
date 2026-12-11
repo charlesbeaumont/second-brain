@@ -1,0 +1,15 @@
+{
+  "name": "second-brain-sync-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 execute second-brain-sync --remote --file=./schema.sql",
+    "db:migrate:local": "wrangler d1 execute second-brain-sync --local --file=./schema.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250408.0",
+    "wrangler": "^4.12.0"
+  }
+}

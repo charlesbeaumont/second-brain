@@ -1,0 +1,41 @@
+{
+  "name": "second-brain",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "adr:check": "node scripts/check-adrs.mjs",
+    "dev": "based dev",
+    "build": "based build",
+    "deploy": "based deploy",
+    "test": "based test",
+    "check": "tsgo --noEmit",
+    "format": "oxfmt",
+    "mcp:build": "node --experimental-strip-types mcp/build.ts",
+    "mcp": "node mcp/dist/server.mjs",
+    "mcp:http": "node mcp/dist/server.mjs --http",
+    "mcp:test": "node scripts/test-mcp.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@based/sdk": "npm:@atelier-saulx/based@2.0.0-dev.facd66a6f",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "lucide-react": "^1.86.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@typescript/native-preview": "latest",
+    "esbuild": "^0.28.2",
+    "oxfmt": "^0.44.0",
+    "typescript": "^6.0.3"
+  },
+  "packageManager": "pnpm@11.9.0"
+}

@@ -1,0 +1,344 @@
+import type { BasedTestFunction } from '@based'
+import { BasedClient } from '@based/sdk/client'
+
+export default (async (based, t) => {
+  const run = `r${Date.now()}`
+
+  await t.test(
+    'captures verbatim Dutch/English and unbounded long text',
+    async () => {
+      const longText = `${run} Dust.tt opnieuw bekijken — ${'lange notitie '.repeat(900)}`
+      t.ok(longText.length > 10_000)
+
+      const res = await based.call('capture-snippet', { body: longText })
+      t.equal(res.duplicate, false)
+      t.equal(res.unassigned, true)
+
+      const saved = await t.until(based.db.query('snippet', res.id))
+      t.equal(saved.body.normalize('NFC'), longText.normalize('NFC'))
+      t.equal(saved.kind, 'thought')
+      t.equal(saved.unassigned, true)
+    },
+  )
+
+  await t.test(
+    'idempotency: repeated requestId returns existing snippet',
+    async () => {
+      const requestId = `req-${run}`
+      const backdated = Date.parse('2026-07-23T10:45:00Z')
+      const first = await based.call('capture-snippet', {
+        body: `${run} idempotent capture`,
+        requestId,
+        capturedAt: backdated,
+      })
+      const second = await based.call('capture-snippet', {
+        body: `${run} idempotent capture`,
+        requestId,
+        capturedAt: backdated,
+      })
+
+      t.equal(first.duplicate, false)
+      t.equal(second.duplicate, true)
+      t.equal(second.id, first.id)
+
+      const saved = await t.until(
+        based.db.query('snippet', first.id).include('createdAt'),
+      )
+      t.equal(saved.createdAt, backdated)
+    },
+  )
+
+  await t.test(
+    'multi-label capture links person, project, and topic without overwriting existing entities',
+    async () => {
+      const person = await based.call('upsert-entity', {
+        type: 'person',
+        name: `Eva ${run}`,
+        role: 'Staff Engineer',
+      })
+
+      const captured = await based.call('capture-snippet', {
+        body: `${run} Pricing tiers need a decision before retreat.`,
+        kind: 'decision',
+        people: [person.slug],
+        projects: [`Gating ${run}`],
+        topics: [`Product ${run}`],
+      })
+
+      t.equal(captured.unassigned, false)
+
+      const list = await t.until(
+        based.query('snippets', { personId: person.id }),
+        (rows) => rows.some((r) => r.id === captured.id),
+      )
+      const row = list.find((r) => r.id === captured.id)
+      t.ok(row)
+      t.equal(row!.kind, 'decision')
+      t.equal(row!.people[0]?.name, `Eva ${run}`)
+      t.equal(row!.projects.length, 1)
+      t.equal(row!.topics.length, 1)
+
+      const existingPerson = await based.db
+        .query('person', person.id)
+        .include('name', 'role')
+        .get()
+      t.equal(existingPerson?.name, `Eva ${run}`)
+      t.equal(existingPerson?.role, 'Staff Engineer')
+    },
+  )
+
+  await t.test(
+    'radar threads carry open/resolved state; switching to thought clears thread state',
+    async () => {
+      const created = await based.call('capture-snippet', {
+        body: `${run} Bring up Q1 headcount with Bram`,
+        kind: 'thread',
+        people: [`Bram ${run}`],
+      })
+
+      const openNode = await t.until(based.db.query('snippet', created.id))
+      t.equal(openNode.kind, 'thread')
+      t.equal(openNode.status, 'open')
+
+      await based.call('update-snippet', { id: created.id, status: 'resolved' })
+      const resolvedNode = await t.until(
+        based.db.query('snippet', created.id),
+        (n) => n?.status === 'resolved',
+      )
+      t.ok(
+        typeof resolvedNode.resolvedAt === 'number' &&
+          resolvedNode.resolvedAt > 0,
+      )
+
+      await based.call('update-snippet', { id: created.id, status: 'open' })
+      const reopened = await t.until(
+        based.db.query('snippet', created.id),
+        (n) => n?.status === 'open',
+      )
+      t.ok(!reopened.resolvedAt)
+
+      await based.call('update-snippet', { id: created.id, kind: 'thought' })
+      const demoted = await t.until(
+        based.db.query('snippet', created.id),
+        (n) => n?.kind === 'thought',
+      )
+      t.ok(!demoted.resolvedAt)
+    },
+  )
+
+  await t.test(
+    'chip move, add, remove, and entity deletion keep unassigned accurate',
+    async () => {
+      const p1 = await based.call('upsert-entity', {
+        type: 'project',
+        name: `Alpha ${run}`,
+        scope: 'work',
+      })
+      const p2 = await based.call('upsert-entity', {
+        type: 'project',
+        name: `Beta ${run}`,
+        scope: 'personal',
+      })
+      const t1 = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `Infra ${run}`,
+      })
+
+      const created = await based.call('capture-snippet', {
+        body: `${run} Reorg chip test`,
+        projects: [p1.id],
+      })
+
+      await based.call('update-snippet', {
+        id: created.id,
+        move: {
+          from: { type: 'project', id: p1.id },
+          to: { type: 'project', id: p2.id },
+        },
+      })
+
+      const moved = await t.until(
+        based.db
+          .query('snippet', created.id)
+          .include('unassigned', 'projects.id', 'topics.id'),
+        (n) => n?.projects.length === 1 && n.projects[0]?.id === p2.id,
+      )
+      t.equal(moved.unassigned, false)
+
+      await based.call('update-snippet', {
+        id: created.id,
+        add: { type: 'topic', id: t1.id },
+      })
+      await based.call('update-snippet', {
+        id: created.id,
+        remove: { type: 'project', id: p2.id },
+      })
+
+      const afterRemove = await t.until(
+        based.db
+          .query('snippet', created.id)
+          .include('unassigned', 'projects.id', 'topics.id'),
+        (n) => n?.projects.length === 0 && n.topics.length === 1,
+      )
+      t.equal(afterRemove.unassigned, false)
+
+      await based.call('delete-entity', { type: 'topic', id: t1.id })
+
+      const backInInbox = await t.until(
+        based.db
+          .query('snippet', created.id)
+          .include('unassigned', 'topics.id'),
+        (n) => n?.unassigned === true,
+      )
+      t.equal(backInInbox.topics.length, 0)
+
+      await based.call('delete-snippet', { id: created.id })
+      const gone = await based.db.query('snippet', created.id).get()
+      t.equal(gone, null)
+    },
+  )
+
+  await t.test(
+    'Capture Launcher HTTP endpoints: /destinations and /capture-snippet',
+    async () => {
+      const activeProj = await based.call('upsert-entity', {
+        type: 'project',
+        name: `LiveProj ${run}`,
+        scope: 'work',
+        status: 'active',
+      })
+      const personalProj = await based.call('upsert-entity', {
+        type: 'project',
+        name: `PersonalProj ${run}`,
+        scope: 'personal',
+        status: 'active',
+      })
+      const doneProj = await based.call('upsert-entity', {
+        type: 'project',
+        name: `DoneProj ${run}`,
+        status: 'done',
+      })
+
+      const baseUrl = `http://127.0.0.1:${based.server.port}`
+      const destRes = await fetch(`${baseUrl}/destinations`)
+      t.equal(destRes.status, 200)
+      const destBody = (await destRes.json()) as {
+        destinations: Array<{
+          id: number
+          type: string
+          scope?: string
+          slug: string
+          name: string
+        }>
+      }
+      t.ok(
+        destBody.destinations.some(
+          (d) =>
+            d.type === 'project' &&
+            d.id === activeProj.id &&
+            d.scope === 'work',
+        ),
+      )
+      t.ok(
+        destBody.destinations.some(
+          (d) =>
+            d.type === 'project' &&
+            d.id === personalProj.id &&
+            d.scope === 'personal',
+        ),
+      )
+      t.ok(
+        !destBody.destinations.some(
+          (d) => d.type === 'project' && d.id === doneProj.id,
+        ),
+      )
+
+      const reqId = `http-${run}`
+      const postRes = await fetch(`${baseUrl}/capture-snippet`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          body: `${run} Captured from launcher HTTP`,
+          kind: 'thread',
+          destinations: [{ type: 'project', id: activeProj.id }],
+          requestId: reqId,
+        }),
+      })
+      t.equal(postRes.status, 200)
+      const created = (await postRes.json()) as {
+        id: number
+        duplicate: boolean
+        unassigned: boolean
+      }
+      t.equal(created.duplicate, false)
+      t.equal(created.unassigned, false)
+
+      const hits = await t.until(
+        based.query('snippets', { q: 'launcher' }),
+        (rows) => rows.some((r) => r.id === created.id),
+      )
+      t.ok(hits.some((r) => r.id === created.id))
+    },
+  )
+
+  await t.test(
+    'entities query returns live counts and authorize gate fails closed',
+    async () => {
+      const entities = await based.query('entities').get()
+      t.ok(Array.isArray(entities.people))
+      t.ok(Array.isArray(entities.projects))
+      t.ok(Array.isArray(entities.topics))
+
+      const client = new BasedClient({
+        url: `ws://127.0.0.1:${based.server.port}`,
+      })
+      try {
+        const snippets = await client.query('snippets').get()
+        t.ok(Array.isArray(snippets))
+        await t.throws(
+          () => client.query('based:db-query', { type: 'snippet' }).get(),
+          'fn/authorize-rejected',
+        )
+      } finally {
+        await client.destroy()
+      }
+    },
+  )
+
+  await t.test(
+    'semantic-search ranks matching Based vector embeddings by cosine similarity',
+    async () => {
+      const vecA = new Float32Array(1536)
+      vecA[0] = 1
+      vecA[1] = 0.2
+      const vecB = new Float32Array(1536)
+      vecB[10] = 1
+
+      const idA = await based.db.create('snippet', {
+        body: `${run} semantic pricing tier strategy`,
+        kind: 'thought',
+        unassigned: true,
+        embedding: vecA,
+        hasEmbedding: true,
+      })
+      const idB = await based.db.create('snippet', {
+        body: `${run} semantic unrelated office plants`,
+        kind: 'thought',
+        unassigned: true,
+        embedding: vecB,
+        hasEmbedding: true,
+      })
+      await based.db.drain()
+
+      const res = await based.call('semantic-search', {
+        vector: Array.from(vecA),
+        threshold: 0.7,
+        limit: 10,
+      })
+
+      t.equal(res.available, true)
+      t.ok(res.results.some((r) => r.id === idA && r.score > 0.9))
+      t.ok(!res.results.some((r) => r.id === idB))
+    },
+  )
+}) satisfies BasedTestFunction

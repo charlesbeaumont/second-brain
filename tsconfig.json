@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    // monorepo/source-linked @based/sdk resolves to src (inert in a from-npm project)
+    "customConditions": ["based-src"],
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "target": "ES2022",
+    "jsx": "react-jsx",
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"],
+    // the generated typed client (`based dev` keeps it in sync) — this alias
+    // is what makes `import … from '@based'` resolve
+    "paths": { "@based": ["./based-typed.ts"] }
+  },
+  "include": [
+    "types.d.ts",
+    "based.ts",
+    "based.schema.ts",
+    "schema/**/*",
+    "based.secrets.ts",
+    "based.populate.ts",
+    "based.infra.ts",
+    "based-typed.ts",
+    "shared/**/*",
+    "functions/**/*",
+    "apps/**/*",
+    "mcp/**/*",
+    "test/**/*"
+  ],
+  // the agent's throwaway probe suite — a type-loose probe must never turn
+  // the project red (a red project HOLDS every install: the env freezes on
+  // the last type-clean build while the probe exists)
+  "exclude": ["test/_agent"]
+}

@@ -1,0 +1,281 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import type { BasedFunctionClient } from '@based'
+import { parseJsonlOps, serializeOp, type BrainOp } from '../shared/oplog.js'
+import { readAllOplogFiles, shardFilename } from './oplog-io.js'
+
+export type CloudSyncConfig = {
+  url: string
+  token: string
+}
+
+type CloudSyncState = {
+  lastPulledSeq: number
+  pushedIds: string[]
+  lastSyncedAt?: number
+}
+
+export type CloudSyncResult = {
+  configured: boolean
+  url: string | null
+  pulled: number
+  pushed: number
+  latestSeq: number
+}
+
+type RemoteOpRow = {
+  seq: number
+  id: string
+  dev: string
+  ts: number
+  payload: string
+}
+
+const AUTH_FILE = 'cloud-auth.json'
+const STATE_FILE = 'cloud-state.json'
+const PUSH_BATCH_SIZE = 200
+
+const normalizeUrl = (raw: string): string => raw.trim().replace(/\/+$/, '')
+
+export const loadStoredCloudAuth = (
+  syncDir: string,
+): CloudSyncConfig | null => {
+  const path = join(syncDir, AUTH_FILE)
+  if (!existsSync(path)) return null
+  try {
+    const parsed = JSON.parse(
+      readFileSync(path, 'utf8'),
+    ) as Partial<CloudSyncConfig>
+    const url = parsed.url ? normalizeUrl(parsed.url) : ''
+    const token = parsed.token?.trim() ?? ''
+    if (!url || !token) return null
+    return { url, token }
+  } catch {
+    return null
+  }
+}
+
+export const saveStoredCloudAuth = (
+  syncDir: string,
+  config: CloudSyncConfig,
+): CloudSyncConfig => {
+  const normalized: CloudSyncConfig = {
+    url: normalizeUrl(config.url),
+    token: config.token.trim(),
+  }
+  mkdirSync(syncDir, { recursive: true })
+  writeFileSync(join(syncDir, AUTH_FILE), JSON.stringify(normalized, null, 2), {
+    encoding: 'utf8',
+    mode: 0o600,
+  })
+  return normalized
+}
+
+export const clearStoredCloudAuth = (syncDir: string): void => {
+  const authPath = join(syncDir, AUTH_FILE)
+  const statePath = join(syncDir, STATE_FILE)
+  if (existsSync(authPath)) rmSync(authPath, { force: true })
+  if (existsSync(statePath)) rmSync(statePath, { force: true })
+}
+
+export const getCloudConfig = async (
+  based: BasedFunctionClient,
+  syncDir?: string | null,
+): Promise<CloudSyncConfig | null> => {
+  if (syncDir) {
+    const stored = loadStoredCloudAuth(syncDir)
+    if (stored) return stored
+  }
+
+  const [urlRaw, tokenRaw] = await Promise.all([
+    based.query('based:secret', 'SECOND_BRAIN_SYNC_URL').get(),
+    based.query('based:secret', 'SECOND_BRAIN_SYNC_TOKEN').get(),
+  ])
+  const url = typeof urlRaw === 'string' ? normalizeUrl(urlRaw) : ''
+  const token = typeof tokenRaw === 'string' ? tokenRaw.trim() : ''
+  if (!url || !token) return null
+  return { url, token }
+}
+
+const loadState = (syncDir: string): CloudSyncState => {
+  const path = join(syncDir, STATE_FILE)
+  if (!existsSync(path)) return { lastPulledSeq: 0, pushedIds: [] }
+  try {
+    const parsed = JSON.parse(
+      readFileSync(path, 'utf8'),
+    ) as Partial<CloudSyncState>
+    return {
+      lastPulledSeq:
+        typeof parsed.lastPulledSeq === 'number' ? parsed.lastPulledSeq : 0,
+      pushedIds: Array.isArray(parsed.pushedIds) ? parsed.pushedIds : [],
+      lastSyncedAt: parsed.lastSyncedAt,
+    }
+  } catch {
+    return { lastPulledSeq: 0, pushedIds: [] }
+  }
+}
+
+const saveState = (syncDir: string, state: CloudSyncState): void => {
+  mkdirSync(syncDir, { recursive: true })
+  writeFileSync(join(syncDir, STATE_FILE), JSON.stringify(state, null, 2), {
+    encoding: 'utf8',
+    mode: 0o600,
+  })
+}
+
+export const verifyCloudConnection = async (
+  config: CloudSyncConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ latestSeq: number }> => {
+  const res = await fetchImpl(`${normalizeUrl(config.url)}/health`, {
+    headers: { Authorization: `Bearer ${config.token.trim()}` },
+  })
+  if (!res.ok) {
+    throw new Error(
+      `Cloud sync health check failed (${res.status}): ${await res.text()}`,
+    )
+  }
+  const json = (await res.json()) as { ok?: boolean; latestSeq?: number }
+  if (!json.ok) throw new Error('Unexpected cloud sync health response')
+  return { latestSeq: Number(json.latestSeq ?? 0) }
+}
+
+export const syncWithCloud = async (opts: {
+  syncDir: string
+  config: CloudSyncConfig
+  fullPull?: boolean
+  fetchImpl?: typeof fetch
+}): Promise<CloudSyncResult> => {
+  const { syncDir, config } = opts
+  const doFetch = opts.fetchImpl ?? fetch
+  const baseUrl = normalizeUrl(config.url)
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${config.token}`,
+    'Content-Type': 'application/json',
+  }
+
+  const eventsDir = join(syncDir, 'events')
+  mkdirSync(eventsDir, { recursive: true })
+
+  const state = loadState(syncDir)
+  const pushedSet = new Set(state.pushedIds)
+  const { ops: localOps } = readAllOplogFiles(syncDir)
+  const localIdSet = new Set(localOps.map((op) => op.id))
+
+  let pulled = 0
+  let pushed = 0
+  let since = opts.fullPull ? 0 : state.lastPulledSeq
+  let latestSeq = state.lastPulledSeq
+
+  // 1. Pull only new ops since `lastPulledSeq` (paginated)
+  let hasMore = true
+  while (hasMore) {
+    const res = await doFetch(`${baseUrl}/ops?since=${since}&limit=2000`, {
+      headers: { Authorization: `Bearer ${config.token}` },
+    })
+    if (!res.ok) {
+      throw new Error(
+        `Cloud sync pull failed (${res.status}): ${await res.text()}`,
+      )
+    }
+    const page = (await res.json()) as {
+      ops: RemoteOpRow[]
+      latestSeq: number
+      hasMore: boolean
+    }
+
+    const byShard = new Map<string, string[]>()
+    for (const row of page.ops) {
+      pushedSet.add(row.id)
+      if (row.seq > since) since = row.seq
+      if (localIdSet.has(row.id)) continue
+      localIdSet.add(row.id)
+
+      // Validate payload parses cleanly under row.dev before persisting locally
+      const parsed = parseJsonlOps(row.payload, row.dev)
+      if (parsed.length === 0) continue
+      const shard = shardFilename(row.dev, row.ts)
+      const list = byShard.get(shard) ?? []
+      list.push(serializeOp(parsed[0]!))
+      byShard.set(shard, list)
+      pulled++
+    }
+
+    for (const [shard, lines] of byShard) {
+      appendFileSync(join(eventsDir, shard), `${lines.join('\n')}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      })
+    }
+
+    latestSeq = Math.max(latestSeq, Number(page.latestSeq ?? since))
+    hasMore = Boolean(page.hasMore)
+  }
+
+  // 2. Push any local ops not yet confirmed by D1
+  const toPush: BrainOp[] = []
+  const seenPush = new Set<string>()
+  for (const op of localOps) {
+    if (pushedSet.has(op.id) || seenPush.has(op.id)) continue
+    seenPush.add(op.id)
+    toPush.push(op)
+  }
+
+  for (let i = 0; i < toPush.length; i += PUSH_BATCH_SIZE) {
+    const chunk = toPush.slice(i, i + PUSH_BATCH_SIZE)
+    const res = await doFetch(`${baseUrl}/ops`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ops: chunk.map((op) => ({
+          id: op.id,
+          dev: op.dev,
+          ts: Math.round(op.ts),
+          payload: serializeOp(op),
+        })),
+      }),
+    })
+    if (!res.ok) {
+      throw new Error(
+        `Cloud sync push failed (${res.status}): ${await res.text()}`,
+      )
+    }
+    const pushJson = (await res.json()) as {
+      latestSeq: number
+      inserted: number
+    }
+    for (const op of chunk) pushedSet.add(op.id)
+    pushed += chunk.length
+    latestSeq = Math.max(latestSeq, Number(pushJson.latestSeq ?? latestSeq))
+  }
+
+  state.lastPulledSeq = Math.max(since, latestSeq)
+  state.pushedIds = Array.from(pushedSet)
+  state.lastSyncedAt = Date.now()
+  saveState(syncDir, state)
+
+  return {
+    configured: true,
+    url: baseUrl,
+    pulled,
+    pushed,
+    latestSeq: state.lastPulledSeq,
+  }
+}
+
+export const getCloudSyncStatusMeta = (
+  syncDir: string,
+): { lastPulledSeq: number; lastSyncedAt: number | null } => {
+  const state = loadState(syncDir)
+  return {
+    lastPulledSeq: state.lastPulledSeq,
+    lastSyncedAt: state.lastSyncedAt ?? null,
+  }
+}

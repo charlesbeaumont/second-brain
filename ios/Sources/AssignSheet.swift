@@ -1,0 +1,188 @@
+import SwiftUI
+
+struct AssignSheet: View {
+  @Bindable var model: BrainModel
+  let theme: BrainTheme
+  let snippetId: String
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var draftBody = ""
+  @State private var loadedInitialBody = false
+  @State private var query = ""
+  @State private var createType: EntityType = .project
+
+  private var snippet: BrainSnippet? {
+    model.snippets.first { $0.uuid == snippetId }
+  }
+
+  private func saveAndFlush(_ current: BrainSnippet) {
+    if draftBody != current.body && !draftBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      model.editBody(current, body: draftBody)
+    } else if model.hasPendingPush {
+      model.flushIfPending()
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      if let snippet {
+        VStack(spacing: 0) {
+          TextEditor(text: $draftBody)
+            .font(.system(size: 15))
+            .foregroundStyle(theme.fg)
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: 88, maxHeight: 140)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(theme.surface)
+
+          Divider().overlay(theme.border)
+
+          TextField("Filter person, project, topic, or kind…", text: $query)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.system(size: 14))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(theme.bg)
+
+          Divider().overlay(theme.border)
+
+          List {
+            Section("Kind") {
+              ForEach(SnippetKind.allCases, id: \.self) { option in
+                let active = snippet.kind == option
+                Button {
+                  model.setKind(snippet, kind: option)
+                } label: {
+                  HStack {
+                    Image(systemName: active ? "largecircle.fill.circle" : "circle")
+                      .foregroundStyle(active ? theme.accent : theme.fgDim)
+                    Text(option == .thread ? "Thread (on radar)" : option.label)
+                      .foregroundStyle(theme.fg)
+                  }
+                }
+                .listRowBackground(theme.surface)
+              }
+            }
+
+            Section("Labels") {
+              ForEach(matchingEntities(for: snippet)) { entity in
+                let checked = snippet.tags.contains(entity.tagRef)
+                let tone = theme.chipColors(for: entity.type)
+                Button {
+                  model.toggleTag(snippet, entity: entity)
+                } label: {
+                  HStack {
+                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                      .foregroundStyle(checked ? theme.accent : theme.fgDim)
+                    Text(entity.name)
+                      .fontWeight(checked ? .semibold : .regular)
+                      .foregroundStyle(theme.fg)
+                    Spacer()
+                    Text(entity.type.label)
+                      .font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(tone.fg)
+                      .padding(.horizontal, 8)
+                      .padding(.vertical, 2)
+                      .background(tone.bg, in: Capsule())
+                  }
+                }
+                .listRowBackground(theme.surface)
+              }
+
+              let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+              if !trimmed.isEmpty && !model.entities.contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                VStack(alignment: .leading, spacing: 8) {
+                  Picker("Type", selection: $createType) {
+                    ForEach(EntityType.allCases, id: \.self) { t in
+                      Text(t.label).tag(t)
+                    }
+                  }
+                  .pickerStyle(.segmented)
+
+                  Button("+ Create \(createType.label): \"\(trimmed)\"") {
+                    model.createAndAddTag(snippet, type: createType, name: trimmed)
+                    query = ""
+                  }
+                  .foregroundStyle(theme.accent)
+                  .fontWeight(.medium)
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(theme.surface)
+              }
+            }
+          }
+          .listStyle(.insetGrouped)
+          .scrollContentBackground(.hidden)
+        }
+        .background(theme.bg)
+        .navigationTitle("Edit")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItemGroup(placement: .cancellationAction) {
+            if snippet.isArchived {
+              Button(role: .destructive) {
+                model.deleteSnippet(snippet)
+                dismiss()
+              } label: {
+                Image(systemName: "trash")
+                  .foregroundStyle(.red)
+              }
+              .accessibilityLabel("Delete permanently")
+
+              Button {
+                model.toggleArchive(snippet)
+                dismiss()
+              } label: {
+                Image(systemName: "arrow.uturn.backward")
+                  .foregroundStyle(theme.fgSecondary)
+              }
+              .accessibilityLabel("Restore snippet")
+            } else {
+              Button {
+                model.toggleArchive(snippet)
+                dismiss()
+              } label: {
+                Image(systemName: "archivebox")
+                  .foregroundStyle(theme.fgSecondary)
+              }
+              .accessibilityLabel("Archive snippet")
+            }
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Done") {
+              saveAndFlush(snippet)
+              dismiss()
+            }
+            .fontWeight(.semibold)
+          }
+        }
+        .onAppear {
+          if !loadedInitialBody {
+            draftBody = snippet.body
+            loadedInitialBody = true
+          }
+        }
+        .onDisappear {
+          if let current = self.snippet {
+            saveAndFlush(current)
+          }
+        }
+      }
+    }
+  }
+
+  private func matchingEntities(for snippet: BrainSnippet) -> [BrainEntity] {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if !q.isEmpty {
+      return model.entities.filter { $0.name.lowercased().contains(q) || $0.slug.contains(q) }
+    }
+    return model.entities.sorted { a, b in
+      let aOn = snippet.tags.contains(a.tagRef) ? 1 : 0
+      let bOn = snippet.tags.contains(b.tagRef) ? 1 : 0
+      if aOn != bOn { return aOn > bOn }
+      return a.snippetCount > b.snippetCount
+    }
+  }
+}
