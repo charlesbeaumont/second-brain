@@ -11,7 +11,7 @@
 
 APP_BUNDLE := src-tauri/target/release/bundle/macos/Second Brain.app
 
-.PHONY: icon mcp-build helper-install helper-uninstall helper-status app open install rollback rebuild-from-sync ios ios-open
+.PHONY: icon mcp-build helper-install helper-uninstall helper-status app open install release rollback rebuild-from-sync ios ios-open
 
 icon:
 	mkdir -p resources
@@ -54,6 +54,9 @@ open: install
 
 install:
 	./scripts/install-app.sh
+
+release:
+	./scripts/package-release.sh
 
 rollback:
 	./scripts/rollback.sh

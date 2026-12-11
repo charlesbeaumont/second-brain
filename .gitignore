@@ -15,3 +15,4 @@ sync-worker/wrangler.local.toml
 .env
 .DS_Store
 *.log
+dist/

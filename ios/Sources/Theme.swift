@@ -88,8 +88,74 @@ struct BrainTheme: Identifiable, Hashable, Sendable {
     personHex: 0xD94B7B, projectHex: 0x5E5CE6, topicHex: 0xE67E22, decisionHex: 0x8E44AD
   )
 
+  static let washiBengara = BrainTheme(
+    name: "Washi Bengara", isDark: false,
+    bgHex: 0xFCFAF2, surfaceHex: 0xFFFFFF, hoverHex: 0xF3EEE0, borderHex: 0xE6DFCE,
+    fgHex: 0x2B2623, fgSecondaryHex: 0x6A6158, fgDimHex: 0x9A9084, accentHex: 0x9A5034,
+    personHex: 0xC46B7A, projectHex: 0x3B5B8A, topicHex: 0xC86D3B, decisionHex: 0x5E7A52
+  )
+
+  static let kanagawaWave = BrainTheme(
+    name: "Kanagawa Wave", isDark: true,
+    bgHex: 0x1F1F28, surfaceHex: 0x2A2A37, hoverHex: 0x363646, borderHex: 0x363646,
+    fgHex: 0xDCD7BA, fgSecondaryHex: 0xA6A69C, fgDimHex: 0x727169, accentHex: 0xE46876,
+    personHex: 0xD27E99, projectHex: 0x7E9CD8, topicHex: 0xFFA066, decisionHex: 0x957FB8
+  )
+
+  static let kanagawaLotus = BrainTheme(
+    name: "Kanagawa Lotus", isDark: false,
+    bgHex: 0xF2ECBC, surfaceHex: 0xFBF7DC, hoverHex: 0xE7DFB0, borderHex: 0xDED5A4,
+    fgHex: 0x43436C, fgSecondaryHex: 0x6F6F8C, fgDimHex: 0x8A8980, accentHex: 0xC84053,
+    personHex: 0xB35B79, projectHex: 0x4D699B, topicHex: 0xCC6D00, decisionHex: 0x624C83
+  )
+
+  static let kyotoMatcha = BrainTheme(
+    name: "Kyoto Matcha", isDark: false,
+    bgHex: 0xF7F5EE, surfaceHex: 0xFFFFFF, hoverHex: 0xECEAE0, borderHex: 0xE3DFD3,
+    fgHex: 0x252A26, fgSecondaryHex: 0x5D665F, fgDimHex: 0x8D958E, accentHex: 0x4D734F,
+    personHex: 0xB56576, projectHex: 0x4B678A, topicHex: 0xB86443, decisionHex: 0x6B7F59
+  )
+
+  static let linearDark = BrainTheme(
+    name: "Linear Dark", isDark: true,
+    bgHex: 0x101114, surfaceHex: 0x17181D, hoverHex: 0x202229, borderHex: 0x252730,
+    fgHex: 0xEDEEF0, fgSecondaryHex: 0x9CA0AC, fgDimHex: 0x676B78, accentHex: 0x5E6AD2,
+    personHex: 0xE06C9F, projectHex: 0x6E7BF2, topicHex: 0xE5954A, decisionHex: 0x9B7BF2
+  )
+
+  static let tokyoNight = BrainTheme(
+    name: "Tokyo Night", isDark: true,
+    bgHex: 0x1A1B26, surfaceHex: 0x24283B, hoverHex: 0x2D324A, borderHex: 0x2F3549,
+    fgHex: 0xC0CAF5, fgSecondaryHex: 0x9AA5CE, fgDimHex: 0x565F89, accentHex: 0x7AA2F7,
+    personHex: 0xF7768E, projectHex: 0x7AA2F7, topicHex: 0xE0AF68, decisionHex: 0xBB9AF7
+  )
+
+  static let rosePineDawn = BrainTheme(
+    name: "Rosé Pine Dawn", isDark: false,
+    bgHex: 0xFAF4ED, surfaceHex: 0xFFFDF9, hoverHex: 0xF2E9E1, borderHex: 0xE6DCD2,
+    fgHex: 0x575279, fgSecondaryHex: 0x797593, fgDimHex: 0x9893A5, accentHex: 0xD7827E,
+    personHex: 0xB4637A, projectHex: 0x907AA9, topicHex: 0xEA9D34, decisionHex: 0x286983
+  )
+
+  static let rosePineMoon = BrainTheme(
+    name: "Rosé Pine Moon", isDark: true,
+    bgHex: 0x232136, surfaceHex: 0x2A273F, hoverHex: 0x34304D, borderHex: 0x393552,
+    fgHex: 0xE0DEF4, fgSecondaryHex: 0x908CAA, fgDimHex: 0x6E6A86, accentHex: 0xEA9A97,
+    personHex: 0xEB6F92, projectHex: 0xC4A7E7, topicHex: 0xF6C177, decisionHex: 0x9CCFD8
+  )
+
+  static let nordSoft = BrainTheme(
+    name: "Nord Soft", isDark: true,
+    bgHex: 0x242933, surfaceHex: 0x2E3440, hoverHex: 0x373E4D, borderHex: 0x3B4252,
+    fgHex: 0xECEFF4, fgSecondaryHex: 0xA8B3C5, fgDimHex: 0x738096, accentHex: 0x88C0D0,
+    personHex: 0xB48EAD, projectHex: 0x81A1C1, topicHex: 0xD08770, decisionHex: 0xA3BE8C
+  )
+
   static let presets: [BrainTheme] = [
-    .emberLight, .emberDark, .catppuccinLatte, .catppuccinMocha, .claudeWarm, .thingsPaper,
+    .washiBengara, .kyotoMatcha, .kanagawaWave, .kanagawaLotus,
+    .emberLight, .emberDark, .linearDark, .tokyoNight,
+    .catppuccinLatte, .catppuccinMocha, .claudeWarm, .thingsPaper,
+    .rosePineDawn, .rosePineMoon, .nordSoft,
   ]
 
   static func resolved(name: String, colorScheme: ColorScheme) -> BrainTheme {
