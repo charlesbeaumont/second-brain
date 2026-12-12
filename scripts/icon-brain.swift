@@ -71,23 +71,31 @@ struct RNG {
   mutating func j(_ v: CGFloat, _ amp: CGFloat = 5) -> CGFloat { v + (next() - 0.5) * amp }
 }
 
-/// Twin Mind (Split Orb): two facing hemispheres separated by a crisp vertical paper channel.
-func twinMindPath(center c: CGPoint, radius R: CGFloat, gap: CGFloat, rng: inout RNG?) -> CGPath {
+/// Twin Mind (Staggered Split Orb): two facing hemispheres gently offset vertically,
+/// separated by a crisp vertical paper channel.
+func twinMindPath(
+  center c: CGPoint,
+  radius R: CGFloat,
+  gap: CGFloat,
+  stagger: CGFloat,
+  rng: inout RNG?
+) -> CGPath {
   let p = CGMutablePath()
   let halfAngle = acos(gap / R)
-  let topY = c.y + sin(halfAngle) * R
-  let botY = c.y - sin(halfAngle) * R
-  let leftBow = rng?.j(c.x - gap - 8) ?? (c.x - gap - 4)
-  let rightBow = rng?.j(c.x + gap + 8) ?? (c.x + gap + 4)
+  let dy = sin(halfAngle) * R
 
-  // Left hemisphere
-  p.addArc(center: c, radius: R, startAngle: .pi - halfAngle, endAngle: .pi + halfAngle, clockwise: false)
-  p.addQuadCurve(to: CGPoint(x: c.x - gap, y: topY), control: CGPoint(x: leftBow, y: c.y))
+  // Left hemisphere (gently nudged up)
+  let cL = CGPoint(x: c.x, y: c.y + stagger)
+  let leftBow = rng?.j(cL.x - gap - 8) ?? (cL.x - gap - 4)
+  p.addArc(center: cL, radius: R, startAngle: .pi - halfAngle, endAngle: .pi + halfAngle, clockwise: false)
+  p.addQuadCurve(to: CGPoint(x: cL.x - gap, y: cL.y + dy), control: CGPoint(x: leftBow, y: cL.y))
   p.closeSubpath()
 
-  // Right hemisphere
-  p.addArc(center: c, radius: R, startAngle: -halfAngle, endAngle: halfAngle, clockwise: false)
-  p.addQuadCurve(to: CGPoint(x: c.x + gap, y: botY), control: CGPoint(x: rightBow, y: c.y))
+  // Right hemisphere (gently nudged down)
+  let cR = CGPoint(x: c.x, y: c.y - stagger)
+  let rightBow = rng?.j(cR.x + gap + 8) ?? (cR.x + gap + 4)
+  p.addArc(center: cR, radius: R, startAngle: -halfAngle, endAngle: halfAngle, clockwise: false)
+  p.addQuadCurve(to: CGPoint(x: cR.x + gap, y: cR.y - dy), control: CGPoint(x: rightBow, y: cR.y))
   p.closeSubpath()
 
   return p
@@ -100,6 +108,7 @@ func drawWashiAndInk(
   markCenter: CGPoint,
   markRadius: CGFloat,
   markGap: CGFloat,
+  markStagger: CGFloat,
   variant v: Variant
 ) {
   var rng = RNG(s: 0x5EED_CA55)
@@ -151,7 +160,13 @@ func drawWashiAndInk(
 
   // Printed woodblock Twin Mind mark
   var optionalRng: RNG? = rng
-  let shape = twinMindPath(center: markCenter, radius: markRadius, gap: markGap, rng: &optionalRng)
+  let shape = twinMindPath(
+    center: markCenter,
+    radius: markRadius,
+    gap: markGap,
+    stagger: markStagger,
+    rng: &optionalRng
+  )
   rng = optionalRng!
 
   ctx.saveGState()
@@ -161,9 +176,10 @@ func drawWashiAndInk(
   ctx.fill(tileRect)
 
   // 260 ink density blotches
+  let pad = markRadius + markStagger
   for _ in 0..<260 {
-    let x = markCenter.x - markRadius + rng.next() * (markRadius * 2)
-    let y = markCenter.y - markRadius + rng.next() * (markRadius * 2)
+    let x = markCenter.x - pad + rng.next() * (pad * 2)
+    let y = markCenter.y - pad + rng.next() * (pad * 2)
     let r = 30 + rng.next() * 90
     if darkTile {
       ctx.setFillColor(rng.next() > 0.5 ? rgb(0xFFFFFF, 0.05) : rgb(v.tile, 0.035))
@@ -175,8 +191,8 @@ func drawWashiAndInk(
 
   // 26,000 paper show-through specks
   for _ in 0..<26_000 {
-    let x = markCenter.x - markRadius + rng.next() * (markRadius * 2)
-    let y = markCenter.y - markRadius + rng.next() * (markRadius * 2)
+    let x = markCenter.x - pad + rng.next() * (pad * 2)
+    let y = markCenter.y - pad + rng.next() * (pad * 2)
     let s = 1 + rng.next() * 2.6
     ctx.setFillColor(rgb(v.tile, darkTile ? 0.05 + rng.next() * 0.12 : 0.10 + rng.next() * 0.22))
     ctx.fill(CGRect(x: x, y: y, width: s, height: s))
@@ -211,8 +227,9 @@ func renderMac(_ v: Variant) -> CGImage {
     tileRect: body,
     clipPath: tile,
     markCenter: CGPoint(x: 512, y: 512),
-    markRadius: 254,
+    markRadius: 278,
     markGap: 22,
+    markStagger: 16,
     variant: v
   )
 
@@ -237,8 +254,9 @@ func renderIos(_ v: Variant) -> CGImage {
     tileRect: full,
     clipPath: clip,
     markCenter: CGPoint(x: 512, y: 512),
-    markRadius: 312,
+    markRadius: 340,
     markGap: 27,
+    markStagger: 20,
     variant: v
   )
   return ctx.makeImage()!
@@ -252,7 +270,13 @@ func renderTray() -> CGImage {
     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
   )!
   var noRng: RNG? = nil
-  let mark = twinMindPath(center: CGPoint(x: s / 2, y: s / 2), radius: 15.5, gap: 2.2, rng: &noRng)
+  let mark = twinMindPath(
+    center: CGPoint(x: s / 2, y: s / 2),
+    radius: 16.5,
+    gap: 2.2,
+    stagger: 1.4,
+    rng: &noRng
+  )
   ctx.addPath(mark)
   ctx.setFillColor(rgb(0x000000, 1))
   ctx.fillPath()
