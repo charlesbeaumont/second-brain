@@ -111,14 +111,8 @@ const TwinMindMark = () => (
     aria-hidden="true"
     style={{ flexShrink: 0 }}
   >
-    <path
-      d="M45 10.5 A38 38 0 0 0 45 85.5 Q43.5 48 45 10.5 Z"
-      fill="var(--sb-accent)"
-    />
-    <path
-      d="M55 89.5 A38 38 0 0 0 55 14.5 Q56.5 52 55 89.5 Z"
-      fill="var(--sb-accent)"
-    />
+    <path d="M45 10.5 A38 38 0 0 0 45 85.5 Z" fill="var(--sb-accent)" />
+    <path d="M55 89.5 A38 38 0 0 0 55 14.5 Z" fill="var(--sb-accent)" />
   </svg>
 )
 

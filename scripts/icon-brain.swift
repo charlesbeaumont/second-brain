@@ -84,18 +84,16 @@ func twinMindPath(
   let halfAngle = acos(gap / R)
   let dy = sin(halfAngle) * R
 
-  // Left hemisphere (gently nudged up)
+  // Left hemisphere (gently nudged up, crisp straight inner edge)
   let cL = CGPoint(x: c.x, y: c.y + stagger)
-  let leftBow = rng?.j(cL.x - gap - 8) ?? (cL.x - gap - 4)
   p.addArc(center: cL, radius: R, startAngle: .pi - halfAngle, endAngle: .pi + halfAngle, clockwise: false)
-  p.addQuadCurve(to: CGPoint(x: cL.x - gap, y: cL.y + dy), control: CGPoint(x: leftBow, y: cL.y))
+  p.addLine(to: CGPoint(x: rng?.j(cL.x - gap, 2) ?? (cL.x - gap), y: cL.y + dy))
   p.closeSubpath()
 
-  // Right hemisphere (gently nudged down)
+  // Right hemisphere (gently nudged down, crisp straight inner edge)
   let cR = CGPoint(x: c.x, y: c.y - stagger)
-  let rightBow = rng?.j(cR.x + gap + 8) ?? (cR.x + gap + 4)
   p.addArc(center: cR, radius: R, startAngle: -halfAngle, endAngle: halfAngle, clockwise: false)
-  p.addQuadCurve(to: CGPoint(x: cR.x + gap, y: cR.y - dy), control: CGPoint(x: rightBow, y: cR.y))
+  p.addLine(to: CGPoint(x: rng?.j(cR.x + gap, 2) ?? (cR.x + gap), y: cR.y - dy))
   p.closeSubpath()
 
   return p
