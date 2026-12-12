@@ -63,10 +63,60 @@ test/                   Based backend, op-log, and browser e2e suites
 Toolchain (`node 24.11.1`, `pnpm 11`, `rust`) is pinned in `mise.toml`:
 
 ```sh
-mise exec -- pnpm install
+git clone https://github.com/charlesbeaumont/second-brain.git
+cd second-brain
+mise install && mise exec -- pnpm install
 make install                 # Build & install /Applications/Second Brain.app + helper + MCP
 make release                 # Package dist/Second-Brain-*-macos-arm64.dmg + .zip
 make ios-open                # Generate & open clients/ios/SecondBrain.xcodeproj in Xcode
+```
+
+## Sync, Semantic Search & MCP Setup
+
+### Multi-device sync (Cloudflare Worker + D1, `$0/mo` free tier)
+
+1. **First time — deploy your own sync worker:**
+   ```sh
+   cd cloud/sync-worker
+   mise exec -- pnpm install
+   mise exec -- pnpm exec wrangler login
+   mise exec -- pnpm exec wrangler d1 create second-brain-sync
+   ```
+   Copy `wrangler.toml` to `wrangler.local.toml` (gitignored), paste the returned `database_id`, then migrate, deploy, and set a random 256-bit secret:
+   ```sh
+   mise exec -- pnpm exec wrangler d1 execute second-brain-sync --remote --config wrangler.local.toml --file=./schema.sql
+   mise exec -- pnpm exec wrangler deploy --config wrangler.local.toml
+   openssl rand -hex 32 | tee /dev/tty | mise exec -- pnpm exec wrangler secret put BRAIN_TOKEN --config wrangler.local.toml
+   ```
+2. **Connect each Mac & iPhone:**
+   - Open **Settings** (`m` on desktop, sliders icon on iOS) → enter your `https://second-brain-sync.<subdomain>.workers.dev` URL and `BRAIN_TOKEN` → **Connect**.
+   - Each machine gets a unique persisted device ID and automatically pulls your full history into its local DB.
+
+### Optional: local semantic search (OpenRouter)
+
+Add your OpenRouter key to `~/Library/Application Support/SecondBrain/.env`:
+
+```sh
+OPENROUTER_API_KEY=sk-or-...
+```
+
+Restart the helper (`launchctl kickstart -k "gui/$(id -u)/com.charlesbeaumont.second-brain.sidecar"`), then open **Settings (`m`)** and click **Embed missing**. Embeddings stay strictly local on Mac.
+
+### Optional: Claude Desktop MCP
+
+Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "second-brain": {
+      "command": "node",
+      "args": [
+        "/Applications/Second Brain.app/Contents/Resources/mcp/server.mjs"
+      ]
+    }
+  }
+}
 ```
 
 ## Keyboard Shortcuts (Desktop)
