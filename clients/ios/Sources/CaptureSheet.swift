@@ -21,36 +21,48 @@ struct CaptureSheet: View {
           .font(.system(size: 16))
           .foregroundStyle(theme.fg)
           .scrollContentBackground(.hidden)
-          .frame(minHeight: 120, maxHeight: 200)
-          .padding(14)
+          .frame(minHeight: 74, maxHeight: 112)
+          .padding(.horizontal, 14)
+          .padding(.vertical, 10)
           .background(theme.surface)
 
         Divider().overlay(theme.border)
 
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
           ForEach(SnippetKind.allCases, id: \.self) { option in
             let active = kind == option
             Button(option.label) { kind = option }
               .font(.system(size: 13, weight: active ? .semibold : .regular))
               .foregroundStyle(active ? theme.accent : theme.fgSecondary)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 6)
+              .padding(.horizontal, 14)
+              .padding(.vertical, 8)
               .background(active ? theme.hover : .clear, in: Capsule())
               .overlay(Capsule().stroke(active ? theme.accent : theme.border, lineWidth: 1))
           }
           Spacer()
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 14)
 
         Divider().overlay(theme.border)
 
-        TextField("Filter labels (optional, empty = Inbox)…", text: $tagFilter)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-          .font(.system(size: 14))
-          .padding(.horizontal, 16)
-          .padding(.vertical, 10)
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(theme.fgDim)
+          TextField("Filter labels…", text: $tagFilter)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.system(size: 14))
+            .foregroundStyle(theme.fg)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(theme.border, lineWidth: 1))
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
 
         List {
           ForEach(filteredEntities) { entity in
@@ -73,6 +85,7 @@ struct CaptureSheet: View {
                   .padding(.vertical, 2)
                   .background(tone.bg, in: Capsule())
               }
+              .padding(.vertical, 3)
             }
             .listRowBackground(theme.surface)
           }

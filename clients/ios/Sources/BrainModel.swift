@@ -382,6 +382,36 @@ final class BrainModel {
     commit(ops, immediate: true)
   }
 
+  func bulkArchive(_ uuids: Set<String>) {
+    let ops = uuids.map { BrainOp.snippetArchive(dev: store.deviceId, uuid: $0) }
+    guard !ops.isEmpty else { return }
+    commit(ops, immediate: true)
+  }
+
+  func bulkUnarchive(_ uuids: Set<String>) {
+    let ops = uuids.map { BrainOp.snippetUnarchive(dev: store.deviceId, uuid: $0) }
+    guard !ops.isEmpty else { return }
+    commit(ops, immediate: true)
+  }
+
+  func bulkDelete(_ uuids: Set<String>) {
+    let ops = uuids.map { BrainOp.snippetDelete(dev: store.deviceId, uuid: $0) }
+    guard !ops.isEmpty else { return }
+    commit(ops, immediate: true)
+  }
+
+  func bulkSetKind(_ uuids: Set<String>, kind: SnippetKind) {
+    let ops = uuids.map { BrainOp.snippetSetKind(dev: store.deviceId, uuid: $0, kind: kind) }
+    guard !ops.isEmpty else { return }
+    commit(ops, immediate: true)
+  }
+
+  func bulkAddTag(_ uuids: Set<String>, entity: BrainEntity) {
+    let ops = uuids.map { BrainOp.snippetAddTag(dev: store.deviceId, uuid: $0, tag: entity.tagRef) }
+    guard !ops.isEmpty else { return }
+    commit(ops, immediate: true)
+  }
+
   func deleteSnippet(_ snippet: BrainSnippet) {
     commit([.snippetDelete(dev: store.deviceId, uuid: snippet.uuid)], immediate: true)
   }

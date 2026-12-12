@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct BrainHomeView: View {
   @Bindable var model: BrainModel
@@ -9,12 +10,17 @@ struct BrainHomeView: View {
   @State private var settingsPresented = false
   @State private var assigningSnippet: BrainSnippet?
 
+  // Things-style subtle swipe-to-select + bottom bulk action bar
+  @State private var selecting = false
+  @State private var selectedIds: Set<String> = []
+  @State private var bulkTagSheetPresented = false
+
   private var theme: BrainTheme {
     BrainTheme.resolved(name: model.themeName, colorScheme: colorScheme)
   }
 
   var body: some View {
-    ZStack(alignment: .bottomTrailing) {
+    ZStack(alignment: .bottom) {
       theme.bg.ignoresSafeArea()
 
       VStack(spacing: 0) {
@@ -27,20 +33,30 @@ struct BrainHomeView: View {
         contentBody
       }
 
-      Button {
-        capturePresented = true
-      } label: {
-        Image(systemName: "plus")
-          .font(.system(size: 20, weight: .semibold))
-          .foregroundStyle(.white)
-          .frame(width: 52, height: 52)
-          .background(theme.accent, in: Circle())
-          .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+      if selecting {
+        bulkActionBar
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+      } else {
+        HStack {
+          Spacer()
+          Button {
+            capturePresented = true
+          } label: {
+            Image(systemName: "plus")
+              .font(.system(size: 20, weight: .semibold))
+              .foregroundStyle(.white)
+              .frame(width: 52, height: 52)
+              .background(theme.accent, in: Circle())
+              .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+          }
+          .padding(.trailing, 20)
+          .padding(.bottom, 22)
+          .accessibilityLabel("New capture")
+        }
+        .transition(.scale.combined(with: .opacity))
       }
-      .padding(.trailing, 20)
-      .padding(.bottom, 22)
-      .accessibilityLabel("New capture")
     }
+    .animation(.spring(response: 0.28, dampingFraction: 0.85), value: selecting)
     .preferredColorScheme(model.themeName == "System" ? nil : (theme.isDark ? .dark : .light))
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
@@ -57,6 +73,34 @@ struct BrainHomeView: View {
     }
     .sheet(isPresented: $settingsPresented) {
       SettingsSheet(model: model, theme: theme)
+    }
+    .sheet(isPresented: $bulkTagSheetPresented) {
+      BulkTagSheet(model: model, theme: theme) { entity in
+        model.bulkAddTag(selectedIds, entity: entity)
+        exitSelectionMode()
+      }
+    }
+  }
+
+  private func exitSelectionMode() {
+    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+      selecting = false
+      selectedIds.removeAll()
+    }
+  }
+
+  private func activateSelection(for snippet: BrainSnippet) {
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+      if !selecting {
+        selecting = true
+        selectedIds = [snippet.uuid]
+      } else if selectedIds.contains(snippet.uuid) {
+        selectedIds.remove(snippet.uuid)
+        if selectedIds.isEmpty { selecting = false }
+      } else {
+        selectedIds.insert(snippet.uuid)
+      }
     }
   }
 
@@ -132,8 +176,8 @@ struct BrainHomeView: View {
       .accessibilityLabel("Settings")
     }
     .padding(.horizontal, 16)
-    .padding(.top, 10)
-    .padding(.bottom, 8)
+    .padding(.top, 18)
+    .padding(.bottom, 12)
   }
 
   private var tabsBar: some View {
@@ -147,6 +191,7 @@ struct BrainHomeView: View {
           default: nil
           }
           Button {
+            if selecting { exitSelectionMode() }
             model.activeTab = tab
             model.selectedEntity = nil
             if tab == .date { model.daysVisible = 30 }
@@ -161,20 +206,22 @@ struct BrainHomeView: View {
               }
             }
             .foregroundStyle(active ? theme.fg : theme.fgSecondary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
             .background(active ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 8))
           }
         }
       }
       .padding(.horizontal, 16)
     }
-    .padding(.bottom, 8)
+    .padding(.top, 2)
+    .padding(.bottom, 12)
   }
 
   private func selectedEntityBar(_ entity: BrainEntity) -> some View {
     HStack {
       Button {
+        if selecting { exitSelectionMode() }
         model.selectedEntity = nil
       } label: {
         HStack(spacing: 4) {
@@ -191,7 +238,7 @@ struct BrainHomeView: View {
         .foregroundStyle(theme.fg)
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 8)
+    .padding(.vertical, 12)
     .background(theme.surface)
   }
 
@@ -200,10 +247,10 @@ struct BrainHomeView: View {
     if !model.isCloudConfigured && model.snippets.isEmpty {
       VStack(spacing: 14) {
         Spacer()
-        Text("Connect Cloudflare Sync")
+        Text("Connect Sync")
           .font(.system(size: 17, weight: .semibold))
           .foregroundStyle(theme.fg)
-        Text("Enter your Cloudflare Worker URL and secret token in Settings to sync your Mac snippets and capture from iPhone.")
+        Text("Add your Sync URL and secret token in Settings.")
           .font(.system(size: 14))
           .foregroundStyle(theme.fgSecondary)
           .multilineTextAlignment(.center)
@@ -227,7 +274,11 @@ struct BrainHomeView: View {
 
   private var entityDirectory: some View {
     let items = model.directoryEntities()
-    return ScrollView {
+    return GooeyRefreshScrollView(
+      accent: theme.accent,
+      isRefreshing: model.isSyncing,
+      onRefresh: { await model.syncNow() }
+    ) {
       LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
         ForEach(items) { entity in
           let chip = theme.chipColors(for: entity.type)
@@ -267,14 +318,17 @@ struct BrainHomeView: View {
       .padding(16)
       .padding(.bottom, 72)
     }
-    .refreshable { await model.syncNow() }
   }
 
   private var snippetList: some View {
     let computed = model.sections()
-    return ScrollView {
+    return GooeyRefreshScrollView(
+      accent: theme.accent,
+      isRefreshing: model.isSyncing,
+      onRefresh: { await model.syncNow() }
+    ) {
       LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-        if model.activeTab == .logbook && !model.archivedSnippets.isEmpty {
+        if model.activeTab == .logbook && !model.archivedSnippets.isEmpty && !selecting {
           HStack {
             Spacer()
             Button("Empty Logbook", role: .destructive) {
@@ -288,7 +342,22 @@ struct BrainHomeView: View {
         ForEach(computed.sections) { section in
           Section {
             ForEach(section.items) { snippet in
-              snippetRow(snippet)
+              SwipeSelectableRow(
+                isSelecting: selecting,
+                isSelected: selectedIds.contains(snippet.uuid),
+                accent: theme.accent,
+                hover: theme.hover,
+                onActivateSelection: { activateSelection(for: snippet) }
+              ) {
+                snippetRowContent(snippet)
+              }
+              .onTapGesture {
+                if selecting {
+                  activateSelection(for: snippet)
+                } else {
+                  assigningSnippet = snippet
+                }
+              }
               Divider().overlay(theme.border).padding(.leading, 36)
             }
           } header: {
@@ -336,19 +405,110 @@ struct BrainHomeView: View {
           .padding(.vertical, 20)
         }
       }
-      .padding(.bottom, 84)
+      .padding(.bottom, 96)
     }
-    .refreshable { await model.syncNow() }
   }
 
-  private func snippetRow(_ snippet: BrainSnippet) -> some View {
+  private var bulkActionBar: some View {
+    let inLogbook = model.activeTab == .logbook
+    let count = selectedIds.count
+
+    return HStack(spacing: 14) {
+      Button {
+        exitSelectionMode()
+      } label: {
+        Image(systemName: "xmark")
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(theme.fgSecondary)
+          .frame(width: 30, height: 30)
+          .background(theme.hover, in: Circle())
+      }
+      .accessibilityLabel("Cancel selection")
+
+      Text("\(count)")
+        .font(.system(size: 13, weight: .semibold))
+        .monospacedDigit()
+        .foregroundStyle(theme.fg)
+
+      Spacer()
+
+      Button {
+        bulkTagSheetPresented = true
+      } label: {
+        Label("Tag", systemImage: "tag")
+          .font(.system(size: 13, weight: .medium))
+      }
+      .foregroundStyle(theme.fg)
+      .disabled(count == 0)
+
+      Menu {
+        ForEach(SnippetKind.allCases, id: \.self) { option in
+          Button(option.label) {
+            model.bulkSetKind(selectedIds, kind: option)
+            exitSelectionMode()
+          }
+        }
+      } label: {
+        Label("Kind", systemImage: "circle.grid.2x2")
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(theme.fg)
+      }
+      .disabled(count == 0)
+
+      if inLogbook {
+        Button {
+          model.bulkUnarchive(selectedIds)
+          exitSelectionMode()
+        } label: {
+          Label("Restore", systemImage: "arrow.uturn.backward")
+            .font(.system(size: 13, weight: .medium))
+        }
+        .foregroundStyle(theme.accent)
+        .disabled(count == 0)
+
+        Button(role: .destructive) {
+          model.bulkDelete(selectedIds)
+          exitSelectionMode()
+        } label: {
+          Image(systemName: "trash")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.red)
+        }
+        .disabled(count == 0)
+        .accessibilityLabel("Delete permanently")
+      } else {
+        Button {
+          model.bulkArchive(selectedIds)
+          exitSelectionMode()
+        } label: {
+          Label("Archive", systemImage: "archivebox")
+            .font(.system(size: 13, weight: .semibold))
+        }
+        .foregroundStyle(theme.accent)
+        .disabled(count == 0)
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
+    .overlay(RoundedRectangle(cornerRadius: 16).stroke(theme.border, lineWidth: 1))
+    .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
+    .padding(.horizontal, 16)
+    .padding(.bottom, 18)
+  }
+
+  private func snippetRowContent(_ snippet: BrainSnippet) -> some View {
     let isThread = snippet.kind == .thread
     let isResolved = isThread && snippet.status == .resolved
 
     return HStack(alignment: .top, spacing: 10) {
       if isThread {
         Button {
-          model.toggleThread(snippet)
+          if selecting {
+            activateSelection(for: snippet)
+          } else {
+            model.toggleThread(snippet)
+          }
         } label: {
           Circle()
             .fill(isResolved ? .clear : theme.accent)
@@ -373,22 +533,28 @@ struct BrainHomeView: View {
             FlowChips(spacing: 5) {
               if snippet.kind == .decision {
                 let dec = theme.decisionChip
-                Button("decision") { assigningSnippet = snippet }
-                  .font(.system(size: 11, weight: .medium))
-                  .foregroundStyle(dec.fg)
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 3)
-                  .background(dec.bg, in: Capsule())
+                Button("decision") {
+                  if selecting { activateSelection(for: snippet) }
+                  else { assigningSnippet = snippet }
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(dec.fg)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(dec.bg, in: Capsule())
               }
               ForEach(snippet.tags) { tag in
                 let tone = theme.chipColors(for: tag.type)
                 let name = model.entity(for: tag)?.name ?? tag.slug
-                Button(name) { assigningSnippet = snippet }
-                  .font(.system(size: 11, weight: .medium))
-                  .foregroundStyle(tone.fg)
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 3)
-                  .background(tone.bg, in: Capsule())
+                Button(name) {
+                  if selecting { activateSelection(for: snippet) }
+                  else { assigningSnippet = snippet }
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(tone.fg)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(tone.bg, in: Capsule())
               }
             }
           }
@@ -403,9 +569,6 @@ struct BrainHomeView: View {
     .padding(.horizontal, 16)
     .padding(.vertical, 11)
     .contentShape(Rectangle())
-    .onTapGesture {
-      assigningSnippet = snippet
-    }
   }
 
   private func shortDate(_ date: Date) -> String {
@@ -423,6 +586,134 @@ struct BrainHomeView: View {
       return Text(attributed)
     }
     return Text(raw)
+  }
+}
+
+/// Things 3-inspired subtle horizontal swipe gesture that enters multi-selection mode
+/// instead of showing a jarring red delete box.
+private struct SwipeSelectableRow<Content: View>: View {
+  let isSelecting: Bool
+  let isSelected: Bool
+  let accent: Color
+  let hover: Color
+  let onActivateSelection: () -> Void
+  @ViewBuilder let content: () -> Content
+
+  @State private var dragOffset: CGFloat = 0
+  @State private var didTrigger = false
+  private let triggerThreshold: CGFloat = 38
+
+  var body: some View {
+    ZStack(alignment: .trailing) {
+      if dragOffset < -6 {
+        let progress = min(abs(dragOffset) / triggerThreshold, 1.0)
+        Image(systemName: isSelected ? "checkmark.circle" : "checkmark.circle.fill")
+          .font(.system(size: 18, weight: .medium))
+          .foregroundStyle(accent)
+          .scaleEffect(0.75 + progress * 0.25)
+          .opacity(progress)
+          .padding(.trailing, 18)
+      }
+
+      HStack(spacing: 0) {
+        if isSelecting {
+          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 19))
+            .foregroundStyle(isSelected ? accent : .secondary.opacity(0.6))
+            .padding(.leading, 14)
+            .padding(.trailing, -4)
+            .transition(.move(edge: .leading).combined(with: .opacity))
+        }
+        content()
+      }
+      .background(isSelected ? hover : .clear)
+      .offset(x: dragOffset)
+    }
+    .contentShape(Rectangle())
+    .simultaneousGesture(
+      DragGesture(minimumDistance: 18, coordinateSpace: .local)
+        .onChanged { value in
+          let dx = value.translation.width
+          let dy = value.translation.height
+          guard dx < 0, abs(dx) > abs(dy) * 1.4 else { return }
+          // Soft rubber-band resistance capped around -54pt
+          let rubber = -min(abs(dx) * 0.65, 54)
+          dragOffset = rubber
+          if abs(rubber) >= triggerThreshold && !didTrigger {
+            didTrigger = true
+            onActivateSelection()
+          }
+        }
+        .onEnded { _ in
+          didTrigger = false
+          withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            dragOffset = 0
+          }
+        }
+    )
+  }
+}
+
+private struct BulkTagSheet: View {
+  let model: BrainModel
+  let theme: BrainTheme
+  let onPick: (BrainEntity) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var query = ""
+
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 0) {
+        TextField("Filter labels…", text: $query)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .font(.system(size: 15))
+          .padding(.horizontal, 16)
+          .padding(.vertical, 12)
+          .background(theme.surface)
+
+        Divider().overlay(theme.border)
+
+        List(filtered) { entity in
+          let tone = theme.chipColors(for: entity.type)
+          Button {
+            onPick(entity)
+            dismiss()
+          } label: {
+            HStack {
+              Text(entity.name)
+                .foregroundStyle(theme.fg)
+              Spacer()
+              Text(entity.type.label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(tone.fg)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(tone.bg, in: Capsule())
+            }
+          }
+          .listRowBackground(theme.surface)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+      }
+      .background(theme.bg)
+      .navigationTitle("Add Label")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { dismiss() }
+        }
+      }
+    }
+    .presentationDetents([.medium, .large])
+  }
+
+  private var filtered: [BrainEntity] {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if q.isEmpty { return model.entities }
+    return model.entities.filter { $0.name.lowercased().contains(q) || $0.slug.contains(q) }
   }
 }
 
