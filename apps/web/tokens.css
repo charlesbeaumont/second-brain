@@ -32,8 +32,22 @@
 
   --shadow-popover:
     0 8px 24px rgba(43, 29, 22, 0.12), 0 1px 3px rgba(43, 29, 22, 0.08);
-  --radius-sm: 6px;
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 20px;
+
+  --text-meta: 11px;
+  --text-chip: 11.5px;
+  --text-control: 13px;
+  --text-body: 14px;
+  --text-title: 15px;
+
+  --radius-sm: 8px;
   --radius-md: 10px;
+  --radius-lg: 14px;
   --radius-pill: 999px;
 }
 

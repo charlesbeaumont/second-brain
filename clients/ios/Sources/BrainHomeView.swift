@@ -51,14 +51,14 @@ struct BrainHomeView: View {
             captureRequest = CaptureRequest(text: "")
           } label: {
             Image(systemName: "plus")
-              .font(.system(size: 20, weight: .semibold))
-              .foregroundStyle(.white)
-              .frame(width: 52, height: 52)
-              .background(theme.accent, in: Circle())
-              .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
-          }
-          .padding(.trailing, 20)
-          .padding(.bottom, 22)
+          .font(.system(size: 20, weight: .semibold))
+          .foregroundStyle(.white)
+          .frame(width: DS.Control.fab, height: DS.Control.fab)
+          .background(theme.accent, in: Circle())
+          .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+        }
+        .padding(.trailing, DS.Space.xl)
+        .padding(.bottom, DS.Space.xl)
           .accessibilityLabel("New capture")
         }
         .transition(.scale.combined(with: .opacity))
@@ -151,10 +151,10 @@ struct BrainHomeView: View {
           }
         }
       }
-      .padding(.horizontal, 12)
-      .frame(height: 40)
-      .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
-      .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
+      .padding(.horizontal, DS.Space.md)
+      .frame(height: DS.Control.searchHeight)
+      .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+      .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
 
       Button {
         Task { await model.syncNow() }
@@ -170,9 +170,9 @@ struct BrainHomeView: View {
                 .foregroundStyle(theme.fgSecondary)
             }
           }
-          .frame(width: 38, height: 38)
-          .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
-          .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
+          .frame(width: DS.Control.iconButton, height: DS.Control.iconButton)
+          .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+          .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
 
           if model.lastError != nil {
             Circle()
@@ -196,15 +196,15 @@ struct BrainHomeView: View {
         Image(systemName: "slider.horizontal.3")
           .font(.system(size: 16, weight: .medium))
           .foregroundStyle(theme.fgSecondary)
-          .frame(width: 38, height: 38)
-          .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
-          .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
+          .frame(width: DS.Control.iconButton, height: DS.Control.iconButton)
+          .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+          .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
       }
       .accessibilityLabel("Settings")
     }
-    .padding(.horizontal, 16)
-    .padding(.top, 18)
-    .padding(.bottom, 12)
+    .padding(.horizontal, DS.Space.lg)
+    .padding(.top, DS.Space.lg)
+    .padding(.bottom, DS.Space.md)
   }
 
   private var tabsBar: some View {
@@ -223,25 +223,25 @@ struct BrainHomeView: View {
             model.selectedEntity = nil
             if tab == .date { model.daysVisible = 30 }
           } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: DS.Space.xs) {
               Text(tab.title)
-                .font(.system(size: 13, weight: active ? .semibold : .medium))
+                .font(active ? DS.Font.controlActive : DS.Font.control)
               if let count {
                 Text("(\(count))")
-                  .font(.system(size: 11))
+                  .font(DS.Font.meta)
                   .foregroundStyle(theme.fgDim)
               }
             }
             .foregroundStyle(active ? theme.fg : theme.fgSecondary)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, DS.Space.md)
             .padding(.vertical, 7)
-            .background(active ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(active ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
           }
         }
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, DS.Space.lg)
       .padding(.top, 2)
-      .padding(.bottom, 12)
+      .padding(.bottom, DS.Space.md)
       .contentShape(Rectangle())
     }
     .contentShape(Rectangle())
@@ -264,11 +264,11 @@ struct BrainHomeView: View {
       }
       Spacer()
       Text(entity.name)
-        .font(.system(size: 15, weight: .semibold))
+        .font(DS.Font.title)
         .foregroundStyle(theme.fg)
     }
-    .padding(.horizontal, 18)
-    .padding(.vertical, 12)
+    .padding(.horizontal, DS.Space.lg)
+    .padding(.vertical, DS.Space.md)
     .background(theme.surface)
   }
 
@@ -331,23 +331,23 @@ struct BrainHomeView: View {
                 }
                 if entity.latestAt > 0 {
                   Text(shortDate(Date(timeIntervalSince1970: entity.latestAt / 1000)))
-                    .font(.system(size: 10.5))
+                    .font(DS.Font.meta)
                     .monospacedDigit()
                     .foregroundStyle(theme.fgDim.opacity(0.85))
                 }
                 Spacer()
                 Text("\(entity.snippetCount)")
-                  .font(.system(size: 11, weight: .medium))
+                  .font(DS.Font.chip)
                   .foregroundStyle(chip.fg)
-                  .padding(.horizontal, 7)
+                  .padding(.horizontal, DS.Space.sm)
                   .padding(.vertical, 2)
                   .background(chip.bg, in: Capsule())
               }
             }
-            .padding(12)
+            .padding(DS.Space.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
           }
         }
       }
@@ -404,24 +404,24 @@ struct BrainHomeView: View {
             }
           } header: {
             HStack {
-              HStack(spacing: 8) {
+              HStack(spacing: DS.Space.sm) {
                 Text(section.title.uppercased())
-                  .font(.system(size: 11, weight: .semibold))
+                  .font(DS.Font.section)
                   .tracking(0.6)
                   .foregroundStyle(theme.fgSecondary)
                 if let sub = section.subtitle {
                   Text(sub)
-                    .font(.system(size: 11))
+                    .font(DS.Font.meta)
                     .foregroundStyle(theme.fgDim)
                 }
               }
               Spacer()
               Text("\(section.items.count)")
-                .font(.system(size: 11, weight: .medium))
+                .font(DS.Font.chip)
                 .foregroundStyle(theme.fgDim)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.vertical, DS.Space.md)
             .background(theme.bg)
             .overlay(alignment: .bottom) {
               Rectangle().fill(theme.border).frame(height: 1)
@@ -564,7 +564,7 @@ struct BrainHomeView: View {
 
       VStack(alignment: .leading, spacing: 6) {
         markdownText(snippet.body)
-          .font(.system(size: 15))
+          .font(DS.Font.body)
           .foregroundStyle(isResolved ? theme.fgDim : theme.fg)
           .tint(theme.accent)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -578,9 +578,9 @@ struct BrainHomeView: View {
                   if selecting { activateSelection(for: snippet) }
                   else { assigningSnippet = snippet }
                 }
-                .font(.system(size: 11, weight: .medium))
+                .font(DS.Font.chip)
                 .foregroundStyle(dec.fg)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, DS.Space.sm)
                 .padding(.vertical, 3)
                 .background(dec.bg, in: Capsule())
               }
@@ -591,24 +591,24 @@ struct BrainHomeView: View {
                   if selecting { activateSelection(for: snippet) }
                   else { assigningSnippet = snippet }
                 }
-                .font(.system(size: 11, weight: .medium))
+                .font(DS.Font.chip)
                 .foregroundStyle(tone.fg)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, DS.Space.sm)
                 .padding(.vertical, 3)
                 .background(tone.bg, in: Capsule())
               }
             }
           }
-          Spacer(minLength: 4)
+          Spacer(minLength: DS.Space.xs)
           Text(shortDate(snippet.createdDate))
-            .font(.system(size: 11))
+            .font(DS.Font.meta)
             .monospacedDigit()
             .foregroundStyle(theme.fgDim)
         }
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 11)
+    .padding(.horizontal, DS.Space.lg)
+    .padding(.vertical, DS.Space.md)
     .contentShape(Rectangle())
   }
 
