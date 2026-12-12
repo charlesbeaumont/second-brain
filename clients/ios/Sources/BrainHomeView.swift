@@ -621,16 +621,16 @@ private struct SwipeSelectableRow<Content: View>: View {
 
   @State private var dragOffset: CGFloat = 0
   @State private var didTrigger = false
-  private let triggerThreshold: CGFloat = 38
+  private let triggerThreshold: CGFloat = 62
 
   var body: some View {
     ZStack(alignment: .trailing) {
-      if !isSelecting && dragOffset < -4 {
+      if !isSelecting && dragOffset < -8 {
         let progress = min(abs(dragOffset) / triggerThreshold, 1.0)
         Image(systemName: "checkmark.circle.fill")
           .font(.system(size: 20, weight: .medium))
           .foregroundStyle(accent)
-          .scaleEffect(0.7 + progress * 0.3)
+          .scaleEffect(0.65 + progress * 0.35)
           .opacity(progress)
           .padding(.trailing, 18)
       }
@@ -656,13 +656,13 @@ private struct SwipeSelectableRow<Content: View>: View {
     }
     .contentShape(Rectangle())
     .simultaneousGesture(
-      DragGesture(minimumDistance: 18, coordinateSpace: .local)
+      DragGesture(minimumDistance: 28, coordinateSpace: .local)
         .onChanged { value in
           guard !isSelecting, !didTrigger else { return }
           let dx = value.translation.width
           let dy = value.translation.height
-          guard dx < 0, abs(dx) > abs(dy) * 1.4 else { return }
-          let rubber = -min(abs(dx) * 0.65, 52)
+          guard dx < 0, abs(dx) > abs(dy) * 2.0 else { return }
+          let rubber = -min(abs(dx) * 0.55, 74)
           dragOffset = rubber
           if abs(rubber) >= triggerThreshold {
             didTrigger = true

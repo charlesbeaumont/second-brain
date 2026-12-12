@@ -1,161 +1,204 @@
 import SwiftUI
 import UIKit
 
-/// Metal-accelerated liquid metaball pull-to-refresh indicator using SwiftUI Canvas
-/// blur + alphaThreshold (stretches a sticky gooey bridge from the top bar as you pull,
-/// snaps with a haptic at threshold, and pulses liquid droplets while syncing).
-struct GooeyRefreshIndicator: View {
-  let pullDistance: CGFloat
-  let threshold: CGFloat
-  let isRefreshing: Bool
-  let accent: Color
+/// Vector-crisp sticky gooey teardrop pull-to-refresh (classic iOS rubber-band meniscus +
+/// stretching cubic-Bézier neck that thins like honey as you pull and snaps cleanly at threshold).
+private struct StickyTeardropShape: Shape {
+  var pull: CGFloat
+  var threshold: CGFloat
+  var snapped: Bool
 
-  private var progress: CGFloat {
-    min(max(pullDistance / threshold, 0), 1.35)
+  var animatableData: CGFloat {
+    get { pull }
+    set { pull = newValue }
   }
 
-  var body: some View {
-    TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isRefreshing)) { timeline in
-      let t = timeline.date.timeIntervalSinceReferenceDate
-      Canvas { context, size in
-        let midX = size.width / 2
-        context.addFilter(.alphaThreshold(min: 0.5, color: accent))
-        context.addFilter(.blur(radius: 9))
+  func path(in rect: CGRect) -> Path {
+    var path = Path()
+    guard pull > 2 else { return path }
 
-        context.drawLayer { layer in
-          if isRefreshing {
-            // Orbiting sticky droplets while syncing
-            let spread = 11.0 + sin(t * 5.2) * 5.0
-            let phase = t * 3.4
-            let dx = cos(phase) * spread
-            let dy = sin(phase) * 3.5
-            let centerY = size.height / 2
+    let progress = min(max(pull / threshold, 0), 1.0)
+    let midX = rect.midX
 
-            let mainR: CGFloat = 10.5
-            let orbR: CGFloat = 7.5
-            layer.fill(
-              Path(ellipseIn: CGRect(x: midX - mainR, y: centerY - mainR, width: mainR * 2, height: mainR * 2)),
-              with: .color(.white)
-            )
-            layer.fill(
-              Path(ellipseIn: CGRect(x: midX + dx - orbR, y: centerY + dy - orbR, width: orbR * 2, height: orbR * 2)),
-              with: .color(.white)
-            )
-            layer.fill(
-              Path(ellipseIn: CGRect(x: midX - dx - orbR, y: centerY - dy - orbR, width: orbR * 2, height: orbR * 2)),
-              with: .color(.white)
-            )
-          } else if progress > 0.04 {
-            // Anchor ceiling bead + stretching pull droplet that snaps cleanly at threshold
-            let clamped = min(progress, 1.0)
-            let snapped = progress >= 1.0
-            let anchorR: CGFloat = snapped ? max(0, 12 - (progress - 1.0) * 34) : (10 + (1 - clamped) * 4)
-            let dropR: CGFloat = 7.5 + clamped * 6.5
-            let dropY: CGFloat = 10 + min(pullDistance * 0.54, 48)
+    // Head droplet descends smoothly with finger pull
+    let headRadius: CGFloat = 11 + progress * 5.5
+    let headCenterY: CGFloat = min(max(headRadius + 2, pull * 0.58), threshold * 0.72)
 
-            // Anchor droplet tucked at the top edge
-            if anchorR > 1 {
-              layer.fill(
-                Path(ellipseIn: CGRect(x: midX - anchorR, y: -anchorR * 0.35, width: anchorR * 2, height: anchorR * 2)),
-                with: .color(.white)
-              )
-            }
-
-            // Gooey stretching neck bead between anchor and pulled droplet
-            if !snapped && clamped > 0.15 {
-              let neckR = max(4.5, (1.0 - clamped * 0.55) * 9.5)
-              let neckY = dropY * 0.48
-              layer.fill(
-                Path(ellipseIn: CGRect(x: midX - neckR, y: neckY - neckR, width: neckR * 2, height: neckR * 2)),
-                with: .color(.white)
-              )
-            }
-
-            // Main pulled liquid ball
-            layer.fill(
-              Path(ellipseIn: CGRect(x: midX - dropR, y: dropY - dropR, width: dropR * 2, height: dropR * 2)),
-              with: .color(.white)
-            )
-          }
-        }
-      }
-      .frame(height: isRefreshing ? 54 : min(max(pullDistance, 0), 76))
-      .clipped()
+    if snapped {
+      // Detached crisp droplet once snapped off the ceiling
+      path.addEllipse(
+        in: CGRect(
+          x: midX - headRadius,
+          y: headCenterY - headRadius,
+          width: headRadius * 2,
+          height: headRadius * 2
+        )
+      )
+      return path
     }
-    .allowsHitTesting(false)
+
+    // Ceiling meniscus clings to y = 0 and narrows into a sticky neck as you pull further
+    let anchorHalfW: CGFloat = (28 + (1 - progress) * 22) * min(progress * 3.0, 1.0)
+    let neckHalfW: CGFloat = max(2.2, headRadius * (0.82 - progress * 0.62))
+    let neckY: CGFloat = headCenterY * 0.44
+
+    // Start top-left along ceiling
+    path.move(to: CGPoint(x: midX - anchorHalfW, y: 0))
+    // Top ceiling edge right
+    path.addLine(to: CGPoint(x: midX + anchorHalfW, y: 0))
+
+    // Right sticky meniscus curving inward to the thin waist, then out onto the right side of the droplet
+    path.addCurve(
+      to: CGPoint(x: midX + neckHalfW, y: neckY),
+      control1: CGPoint(x: midX + anchorHalfW * 0.42, y: 0),
+      control2: CGPoint(x: midX + neckHalfW, y: neckY * 0.35)
+    )
+    path.addCurve(
+      to: CGPoint(x: midX + headRadius, y: headCenterY),
+      control1: CGPoint(x: midX + neckHalfW, y: neckY + (headCenterY - neckY) * 0.52),
+      control2: CGPoint(x: midX + headRadius, y: headCenterY - headRadius * 0.55)
+    )
+
+    // Bottom semicircle of the pulled liquid droplet
+    path.addArc(
+      center: CGPoint(x: midX, y: headCenterY),
+      radius: headRadius,
+      startAngle: .degrees(0),
+      endAngle: .degrees(180),
+      clockwise: false
+    )
+
+    // Left side curving back up through the sticky waist to the top-left ceiling anchor
+    path.addCurve(
+      to: CGPoint(x: midX - neckHalfW, y: neckY),
+      control1: CGPoint(x: midX - headRadius, y: headCenterY - headRadius * 0.55),
+      control2: CGPoint(x: midX - neckHalfW, y: neckY + (headCenterY - neckY) * 0.52)
+    )
+    path.addCurve(
+      to: CGPoint(x: midX - anchorHalfW, y: 0),
+      control1: CGPoint(x: midX - neckHalfW, y: neckY * 0.35),
+      control2: CGPoint(x: midX - anchorHalfW * 0.42, y: 0)
+    )
+    path.closeSubpath()
+
+    return path
   }
 }
 
-/// ScrollView with a custom gooey metaball pull-to-refresh header driven by iOS 18's
-/// native `onScrollGeometryChange` (120Hz smooth, zero PreferenceKey jitter).
+/// Top-pinned sticky gooey pull-to-refresh ScrollView with zero layout-jitter feedback loop.
 struct GooeyRefreshScrollView<Content: View>: View {
   let accent: Color
   let isRefreshing: Bool
   let onRefresh: () async -> Void
   @ViewBuilder let content: () -> Content
 
-  private let threshold: CGFloat = 70
+  private let threshold: CGFloat = 88
   @State private var pullDistance: CGFloat = 0
   @State private var armed = false
   @State private var localRefreshing = false
+  @State private var spinAngle: Double = 0
 
   private var showingLoader: Bool {
     localRefreshing || isRefreshing
   }
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 0) {
-        if showingLoader || pullDistance > 2 {
-          GooeyRefreshIndicator(
-            pullDistance: pullDistance,
-            threshold: threshold,
-            isRefreshing: showingLoader,
-            accent: accent
-          )
+    ZStack(alignment: .top) {
+      ScrollView {
+        VStack(spacing: 0) {
+          if showingLoader {
+            Color.clear
+              .frame(height: 54)
+              .transition(.opacity)
+          }
+          content()
         }
-        content()
       }
-    }
-    .onScrollGeometryChange(for: CGFloat.self) { geo in
-      max(0, -(geo.contentOffset.y + geo.contentInsets.top))
-    } action: { _, newPull in
-      pullDistance = newPull
-      if !showingLoader {
-        if newPull >= threshold && !armed {
-          armed = true
-          UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        } else if armed && newPull < 18 {
+      .onScrollGeometryChange(for: CGFloat.self) { geo in
+        max(0, -(geo.contentOffset.y + geo.contentInsets.top))
+      } action: { _, newPull in
+        pullDistance = newPull
+        if !showingLoader {
+          if newPull >= threshold && !armed {
+            armed = true
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+          }
+        }
+      }
+      .onScrollPhaseChange { _, newPhase in
+        if (newPhase == .decelerating || newPhase == .idle) && armed && !showingLoader {
           armed = false
           triggerRefresh()
         }
       }
-    }
-    .onScrollPhaseChange { _, newPhase in
-      if newPhase == .decelerating || newPhase == .idle {
-        if armed && !showingLoader {
-          armed = false
-          triggerRefresh()
+
+      // Overlay sits outside ScrollView layout so pulling never causes scroll jitter
+      if showingLoader {
+        refreshingDroplet
+          .frame(height: 54)
+          .transition(.scale(scale: 0.7).combined(with: .opacity))
+          .allowsHitTesting(false)
+      } else if pullDistance > 3 {
+        let progress = min(pullDistance / threshold, 1.0)
+        let headRadius: CGFloat = 11 + progress * 5.5
+        let headY: CGFloat = min(max(headRadius + 2, pullDistance * 0.58), threshold * 0.72)
+
+        ZStack(alignment: .top) {
+          StickyTeardropShape(pull: pullDistance, threshold: threshold, snapped: armed)
+            .fill(accent)
+            .shadow(color: accent.opacity(0.22), radius: 6, y: 3)
+
+          if progress > 0.25 {
+            Image(systemName: "arrow.clockwise")
+              .font(.system(size: 11 + progress * 2, weight: .bold))
+              .foregroundStyle(.white)
+              .rotationEffect(.degrees(Double(progress) * 260))
+              .opacity(Double((progress - 0.25) / 0.75))
+              .offset(y: headY - 7)
+          }
         }
+        .frame(maxWidth: .infinity)
+        .frame(height: max(pullDistance, 96))
+        .clipped()
+        .allowsHitTesting(false)
       }
+    }
+    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showingLoader)
+  }
+
+  private var refreshingDroplet: some View {
+    ZStack {
+      Circle()
+        .fill(accent)
+        .frame(width: 32, height: 32)
+        .shadow(color: accent.opacity(0.25), radius: 6, y: 2)
+      Image(systemName: "arrow.clockwise")
+        .font(.system(size: 13, weight: .bold))
+        .foregroundStyle(.white)
+        .rotationEffect(.degrees(spinAngle))
+        .onAppear {
+          spinAngle = 0
+          withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
+            spinAngle = 360
+          }
+        }
     }
   }
 
   private func triggerRefresh() {
     guard !localRefreshing else { return }
-    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+    withAnimation(.spring(response: 0.3, dampingFraction: 0.76)) {
       localRefreshing = true
     }
     Task {
       let start = Date()
       await onRefresh()
-      // Keep the gooey droplets visible briefly so fast 40ms syncs feel intentional
       let elapsed = Date().timeIntervalSince(start)
-      if elapsed < 0.45 {
-        try? await Task.sleep(nanoseconds: UInt64((0.45 - elapsed) * 1_000_000_000))
+      if elapsed < 0.5 {
+        try? await Task.sleep(nanoseconds: UInt64((0.5 - elapsed) * 1_000_000_000))
       }
       await MainActor.run {
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
           localRefreshing = false
         }
       }
