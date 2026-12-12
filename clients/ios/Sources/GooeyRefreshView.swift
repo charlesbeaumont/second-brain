@@ -2,28 +2,24 @@ import SwiftUI
 import UIKit
 
 /// Vector-crisp sticky gooey teardrop pull-to-refresh (classic iOS rubber-band meniscus +
-/// stretching cubic-Bézier neck that thins as you pull and snaps cleanly at threshold).
+/// stretching cubic-Bézier neck that thins as you pull and detaches cleanly at threshold).
 private struct StickyTeardropShape: Shape {
   var pull: CGFloat
   var threshold: CGFloat
-  var snapped: Bool
+  var headCenterY: CGFloat
+  var headRadius: CGFloat
+  var detached: Bool
 
   var animatableData: CGFloat {
-    get { pull }
-    set { pull = newValue }
+    get { headCenterY }
+    set { headCenterY = newValue }
   }
 
   func path(in rect: CGRect) -> Path {
     var path = Path()
-    guard pull > 2 else { return path }
-
-    let progress = min(max(pull / threshold, 0), 1.0)
     let midX = rect.midX
 
-    let headRadius: CGFloat = 11 + progress * 5.5
-    let headCenterY: CGFloat = min(max(headRadius + 2, pull * 0.58), threshold * 0.72)
-
-    if snapped {
+    if detached {
       path.addEllipse(
         in: CGRect(
           x: midX - headRadius,
@@ -34,6 +30,9 @@ private struct StickyTeardropShape: Shape {
       )
       return path
     }
+
+    guard pull > 2 else { return path }
+    let progress = min(max(pull / threshold, 0), 1.0)
 
     let anchorHalfW: CGFloat = (28 + (1 - progress) * 22) * min(progress * 3.0, 1.0)
     let neckHalfW: CGFloat = max(2.2, headRadius * (0.82 - progress * 0.62))
@@ -85,30 +84,53 @@ private enum RefreshPhase: Equatable {
   case settling
 }
 
-/// Top-pinned sticky gooey pull-to-refresh ScrollView backed by an explicit state machine
-/// (idle -> pulling -> snapped -> refreshing -> settling -> idle) so the gooey neck never flashes back.
+/// Top-pinned sticky gooey pull-to-refresh ScrollView with a unified droplet view across
+/// pulling -> snapped -> refreshing so releasing smoothly glides to resting height with zero jump.
 struct GooeyRefreshScrollView<Content: View>: View {
   let accent: Color
   let isRefreshing: Bool
   let onRefresh: () async -> Void
   @ViewBuilder let content: () -> Content
 
-  private let threshold: CGFloat = 88
+  private let threshold: CGFloat = 86
+  private let restHeight: CGFloat = 56
+  private let restCenterY: CGFloat = 28
+  private let snappedRadius: CGFloat = 16
+
   @State private var pullDistance: CGFloat = 0
   @State private var phase: RefreshPhase = .idle
   @State private var spinAngle: Double = 0
 
-  private var showSpacer: Bool {
-    phase == .refreshing
+  private var isVisible: Bool {
+    phase == .refreshing || ((phase == .pulling || phase == .snapped) && pullDistance > 3)
+  }
+
+  private var progress: CGFloat {
+    min(max(pullDistance / threshold, 0), 1.0)
+  }
+
+  private var currentRadius: CGFloat {
+    (phase == .snapped || phase == .refreshing) ? snappedRadius : (11 + progress * 5)
+  }
+
+  private var currentCenterY: CGFloat {
+    switch phase {
+    case .refreshing:
+      restCenterY
+    case .snapped:
+      max(restCenterY, min(pullDistance * 0.46, 46))
+    default:
+      min(max(currentRadius + 2, pullDistance * 0.46), 46)
+    }
   }
 
   var body: some View {
     ZStack(alignment: .top) {
       ScrollView {
         VStack(spacing: 0) {
-          if showSpacer {
+          if phase == .refreshing {
             Color.clear
-              .frame(height: 54)
+              .frame(height: restHeight)
               .transition(.opacity)
           }
           content()
@@ -130,10 +152,7 @@ struct GooeyRefreshScrollView<Content: View>: View {
           } else if newPull <= 1 {
             phase = .idle
           }
-        case .snapped:
-          // Never drop back to .pulling once snapped; release triggers .refreshing
-          break
-        case .refreshing:
+        case .snapped, .refreshing:
           break
         case .settling:
           if newPull <= 1 {
@@ -147,66 +166,50 @@ struct GooeyRefreshScrollView<Content: View>: View {
         }
       }
 
-      if phase == .refreshing {
-        refreshingDroplet
-          .frame(height: 54)
-          .transition(.scale(scale: 0.78).combined(with: .opacity))
-          .allowsHitTesting(false)
-      } else if (phase == .pulling || phase == .snapped) && pullDistance > 3 {
-        let progress = min(pullDistance / threshold, 1.0)
-        let headRadius: CGFloat = 11 + progress * 5.5
-        let headY: CGFloat = min(max(headRadius + 2, pullDistance * 0.58), threshold * 0.72)
+      // Single continuous droplet across pulling -> snapped -> refreshing (zero branch-swap jump)
+      if isVisible {
+        let detached = phase == .snapped || phase == .refreshing
+        let arrowOpacity: Double = detached ? 1.0 : Double(max(0, (progress - 0.25) / 0.75))
+        let arrowRotation: Double = phase == .refreshing ? spinAngle : Double(progress) * 260
 
         ZStack(alignment: .top) {
           StickyTeardropShape(
             pull: pullDistance,
             threshold: threshold,
-            snapped: phase == .snapped
+            headCenterY: currentCenterY,
+            headRadius: currentRadius,
+            detached: detached
           )
           .fill(accent)
-          .shadow(color: accent.opacity(0.22), radius: 6, y: 3)
+          .shadow(color: accent.opacity(0.22), radius: 6, y: 2)
 
-          if progress > 0.25 {
-            Image(systemName: "arrow.clockwise")
-              .font(.system(size: 11 + progress * 2, weight: .bold))
-              .foregroundStyle(.white)
-              .rotationEffect(.degrees(Double(progress) * 260))
-              .opacity(Double((progress - 0.25) / 0.75))
-              .offset(y: headY - 7)
-          }
+          Image(systemName: "arrow.clockwise")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .rotationEffect(.degrees(arrowRotation))
+            .opacity(arrowOpacity)
+            .offset(y: currentCenterY - 12)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: max(pullDistance, 96))
+        .frame(height: max(pullDistance, restHeight + 24))
         .clipped()
         .allowsHitTesting(false)
+        .transition(.opacity)
       }
     }
-    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: showSpacer)
-  }
-
-  private var refreshingDroplet: some View {
-    ZStack {
-      Circle()
-        .fill(accent)
-        .frame(width: 32, height: 32)
-        .shadow(color: accent.opacity(0.25), radius: 6, y: 2)
-      Image(systemName: "arrow.clockwise")
-        .font(.system(size: 13, weight: .bold))
-        .foregroundStyle(.white)
-        .rotationEffect(.degrees(spinAngle))
-        .onAppear {
-          spinAngle = 0
-          withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
-            spinAngle = 360
-          }
-        }
-    }
+    .animation(.spring(response: 0.28, dampingFraction: 0.84), value: phase)
   }
 
   private func triggerRefresh() {
     guard phase != .refreshing else { return }
-    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+    let startAngle = Double(progress) * 260
+    spinAngle = startAngle
+    withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
       phase = .refreshing
+    }
+    withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
+      spinAngle = startAngle + 360
     }
     Task {
       let start = Date()
