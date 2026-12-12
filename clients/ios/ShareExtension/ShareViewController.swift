@@ -39,16 +39,27 @@ final class ShareViewController: UIViewController {
           if let loaded = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) {
             if let url = loaded as? URL {
               foundUrl = url.absoluteString
+            } else if let nsUrl = loaded as? NSURL, let abs = nsUrl.absoluteString {
+              foundUrl = abs
+            } else if let data = loaded as? Data, let str = String(data: data, encoding: .utf8) {
+              foundUrl = str.trimmingCharacters(in: .whitespacesAndNewlines)
             } else if let str = loaded as? String {
-              foundUrl = str
+              foundUrl = str.trimmingCharacters(in: .whitespacesAndNewlines)
             }
           }
         }
         if foundText == nil, provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-          if let loaded = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier),
-             let str = loaded as? String {
-            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { foundText = trimmed }
+          if let loaded = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) {
+            let raw: String? = if let str = loaded as? String {
+              str
+            } else if let data = loaded as? Data {
+              String(data: data, encoding: .utf8)
+            } else {
+              nil
+            }
+            if let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+              foundText = trimmed
+            }
           }
         }
       }

@@ -9,10 +9,18 @@ struct CaptureSheet: View {
   @Environment(\.dismiss) private var dismiss
   @FocusState private var bodyFocused: Bool
 
-  @State private var bodyText = ""
+  @State private var bodyText: String
   @State private var kind: SnippetKind = .thought
   @State private var selectedTags: Set<TagRef> = []
   @State private var tagFilter = ""
+
+  init(model: BrainModel, theme: BrainTheme, initialTag: TagRef?, initialText: String = "") {
+    self.model = model
+    self.theme = theme
+    self.initialTag = initialTag
+    self.initialText = initialText
+    _bodyText = State(initialValue: initialText)
+  }
 
   var body: some View {
     NavigationStack {

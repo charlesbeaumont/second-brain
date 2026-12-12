@@ -1,13 +1,17 @@
 import SwiftUI
 import UIKit
 
+private struct CaptureRequest: Identifiable {
+  let id = UUID()
+  let text: String
+}
+
 struct BrainHomeView: View {
   @Bindable var model: BrainModel
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.scenePhase) private var scenePhase
 
-  @State private var capturePresented = false
-  @State private var captureInitialText = ""
+  @State private var captureRequest: CaptureRequest?
   @State private var settingsPresented = false
   @State private var assigningSnippet: BrainSnippet?
 
@@ -43,8 +47,7 @@ struct BrainHomeView: View {
         HStack {
           Spacer()
           Button {
-            captureInitialText = ""
-            capturePresented = true
+            captureRequest = CaptureRequest(text: "")
           } label: {
             Image(systemName: "plus")
               .font(.system(size: 20, weight: .semibold))
@@ -69,17 +72,18 @@ struct BrainHomeView: View {
         model.flushIfPending()
       }
     }
-    .onChange(of: captureBridge.openCaptureTrigger) { _, _ in
-      captureInitialText = captureBridge.pendingCaptureText ?? ""
+    .onChange(of: captureBridge.openCaptureTrigger, initial: true) { _, trigger in
+      guard trigger > 0 else { return }
+      let prefill = captureBridge.pendingCaptureText ?? ""
       captureBridge.pendingCaptureText = nil
-      capturePresented = true
+      captureRequest = CaptureRequest(text: prefill)
     }
-    .sheet(isPresented: $capturePresented) {
+    .sheet(item: $captureRequest) { req in
       CaptureSheet(
         model: model,
         theme: theme,
         initialTag: model.selectedEntity?.tagRef,
-        initialText: captureInitialText
+        initialText: req.text
       )
     }
     .sheet(item: $assigningSnippet) { snippet in
@@ -253,7 +257,7 @@ struct BrainHomeView: View {
         .foregroundStyle(theme.fg)
     }
     .padding(.horizontal, 18)
-    .padding(.vertical, 16)
+    .padding(.vertical, 12)
     .background(theme.surface)
   }
 
@@ -361,6 +365,7 @@ struct BrainHomeView: View {
                 isSelecting: selecting,
                 isSelected: selectedIds.contains(snippet.uuid),
                 accent: theme.accent,
+                bg: theme.bg,
                 hover: theme.hover,
                 onActivateSelection: { activateSelection(for: snippet) }
               ) {
@@ -394,8 +399,8 @@ struct BrainHomeView: View {
                 .foregroundStyle(theme.fgDim)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
             .background(theme.bg)
             .overlay(alignment: .bottom) {
               Rectangle().fill(theme.border).frame(height: 1)
@@ -604,12 +609,13 @@ struct BrainHomeView: View {
   }
 }
 
-/// Things 3-inspired subtle horizontal swipe gesture that enters multi-selection mode
-/// instead of showing a jarring red delete box.
+/// Things 3-inspired subtle horizontal swipe gesture from the right edge that enters
+/// multi-selection mode with a right-aligned overlay indicator (zero line-wrap shift).
 private struct SwipeSelectableRow<Content: View>: View {
   let isSelecting: Bool
   let isSelected: Bool
   let accent: Color
+  let bg: Color
   let hover: Color
   let onActivateSelection: () -> Void
   @ViewBuilder let content: () -> Content
@@ -620,7 +626,7 @@ private struct SwipeSelectableRow<Content: View>: View {
 
   var body: some View {
     ZStack(alignment: .trailing) {
-      if dragOffset < -6 {
+      if !isSelecting && dragOffset < -6 {
         let progress = min(abs(dragOffset) / triggerThreshold, 1.0)
         Image(systemName: isSelected ? "checkmark.circle" : "checkmark.circle.fill")
           .font(.system(size: 18, weight: .medium))
@@ -630,19 +636,22 @@ private struct SwipeSelectableRow<Content: View>: View {
           .padding(.trailing, 18)
       }
 
-      HStack(spacing: 0) {
-        if isSelecting {
-          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 19))
-            .foregroundStyle(isSelected ? accent : .secondary.opacity(0.6))
-            .padding(.leading, 14)
-            .padding(.trailing, -4)
-            .transition(.move(edge: .leading).combined(with: .opacity))
+      content()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isSelected ? hover : .clear)
+        .overlay(alignment: .topTrailing) {
+          if isSelecting {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+              .font(.system(size: 19))
+              .foregroundStyle(isSelected ? accent : .secondary.opacity(0.65))
+              .padding(3)
+              .background(isSelected ? hover : bg, in: Circle())
+              .padding(.trailing, 14)
+              .padding(.top, 10)
+              .transition(.scale(scale: 0.7).combined(with: .opacity))
+          }
         }
-        content()
-      }
-      .background(isSelected ? hover : .clear)
-      .offset(x: dragOffset)
+        .offset(x: dragOffset)
     }
     .contentShape(Rectangle())
     .simultaneousGesture(
