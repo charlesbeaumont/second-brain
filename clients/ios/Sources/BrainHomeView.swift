@@ -610,7 +610,7 @@ struct BrainHomeView: View {
 }
 
 /// Things 3-inspired subtle horizontal swipe gesture from the right edge that enters
-/// multi-selection mode with a right-aligned overlay indicator (zero line-wrap shift).
+/// multi-selection mode with a vertically centered right-side indicator (zero line-wrap shift).
 private struct SwipeSelectableRow<Content: View>: View {
   let isSelecting: Bool
   let isSelected: Bool
@@ -626,12 +626,12 @@ private struct SwipeSelectableRow<Content: View>: View {
 
   var body: some View {
     ZStack(alignment: .trailing) {
-      if !isSelecting && dragOffset < -6 {
+      if !isSelecting && dragOffset < -4 {
         let progress = min(abs(dragOffset) / triggerThreshold, 1.0)
-        Image(systemName: isSelected ? "checkmark.circle" : "checkmark.circle.fill")
-          .font(.system(size: 18, weight: .medium))
+        Image(systemName: "checkmark.circle.fill")
+          .font(.system(size: 20, weight: .medium))
           .foregroundStyle(accent)
-          .scaleEffect(0.75 + progress * 0.25)
+          .scaleEffect(0.7 + progress * 0.3)
           .opacity(progress)
           .padding(.trailing, 18)
       }
@@ -639,39 +639,46 @@ private struct SwipeSelectableRow<Content: View>: View {
       content()
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isSelected ? hover : .clear)
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .trailing) {
           if isSelecting {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-              .font(.system(size: 19))
-              .foregroundStyle(isSelected ? accent : .secondary.opacity(0.65))
-              .padding(3)
-              .background(isSelected ? hover : bg, in: Circle())
-              .padding(.trailing, 14)
-              .padding(.top, 10)
-              .transition(.scale(scale: 0.7).combined(with: .opacity))
+            ZStack {
+              Circle()
+                .fill(isSelected ? hover : bg)
+                .frame(width: 26, height: 26)
+              Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(isSelected ? accent : .secondary.opacity(0.55))
+            }
+            .padding(.trailing, 15)
+            .transition(.scale(scale: 0.8).combined(with: .opacity))
           }
         }
-        .offset(x: dragOffset)
+        .offset(x: isSelecting ? 0 : dragOffset)
     }
     .contentShape(Rectangle())
     .simultaneousGesture(
       DragGesture(minimumDistance: 18, coordinateSpace: .local)
         .onChanged { value in
+          guard !isSelecting, !didTrigger else { return }
           let dx = value.translation.width
           let dy = value.translation.height
           guard dx < 0, abs(dx) > abs(dy) * 1.4 else { return }
-          // Soft rubber-band resistance capped around -54pt
-          let rubber = -min(abs(dx) * 0.65, 54)
+          let rubber = -min(abs(dx) * 0.65, 52)
           dragOffset = rubber
-          if abs(rubber) >= triggerThreshold && !didTrigger {
+          if abs(rubber) >= triggerThreshold {
             didTrigger = true
             onActivateSelection()
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+              dragOffset = 0
+            }
           }
         }
         .onEnded { _ in
           didTrigger = false
-          withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            dragOffset = 0
+          if dragOffset != 0 {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+              dragOffset = 0
+            }
           }
         }
     )
