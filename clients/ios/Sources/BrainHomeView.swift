@@ -7,8 +7,11 @@ struct BrainHomeView: View {
   @Environment(\.scenePhase) private var scenePhase
 
   @State private var capturePresented = false
+  @State private var captureInitialText = ""
   @State private var settingsPresented = false
   @State private var assigningSnippet: BrainSnippet?
+
+  private let captureBridge = QuickCaptureBridge.shared
 
   // Things-style subtle swipe-to-select + bottom bulk action bar
   @State private var selecting = false
@@ -40,6 +43,7 @@ struct BrainHomeView: View {
         HStack {
           Spacer()
           Button {
+            captureInitialText = ""
             capturePresented = true
           } label: {
             Image(systemName: "plus")
@@ -65,8 +69,18 @@ struct BrainHomeView: View {
         model.flushIfPending()
       }
     }
+    .onChange(of: captureBridge.openCaptureTrigger) { _, _ in
+      captureInitialText = captureBridge.pendingCaptureText ?? ""
+      captureBridge.pendingCaptureText = nil
+      capturePresented = true
+    }
     .sheet(isPresented: $capturePresented) {
-      CaptureSheet(model: model, theme: theme, initialTag: model.selectedEntity?.tagRef)
+      CaptureSheet(
+        model: model,
+        theme: theme,
+        initialTag: model.selectedEntity?.tagRef,
+        initialText: captureInitialText
+      )
     }
     .sheet(item: $assigningSnippet) { snippet in
       AssignSheet(model: model, theme: theme, snippetId: snippet.uuid)
@@ -224,21 +238,22 @@ struct BrainHomeView: View {
         if selecting { exitSelectionMode() }
         model.selectedEntity = nil
       } label: {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
           Image(systemName: "chevron.left")
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
           Text("All \(entity.type.pluralLabel)")
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 14, weight: .medium))
         }
         .foregroundStyle(theme.fgSecondary)
+        .padding(.vertical, 4)
       }
       Spacer()
       Text(entity.name)
-        .font(.system(size: 14, weight: .semibold))
+        .font(.system(size: 15, weight: .semibold))
         .foregroundStyle(theme.fg)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
+    .padding(.horizontal, 18)
+    .padding(.vertical, 16)
     .background(theme.surface)
   }
 

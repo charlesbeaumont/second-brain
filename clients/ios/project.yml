@@ -2,15 +2,17 @@ name: SecondBrain
 options:
   bundleIdPrefix: com.charlesbeaumont
   deploymentTarget:
-    iOS: '18.0'
-  xcodeVersion: '16.0'
+    iOS: "18.0"
+  xcodeVersion: "16.0"
 
 settings:
   base:
-    SWIFT_VERSION: '6.0'
+    SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     GENERATE_INFOPLIST_FILE: YES
-    DEVELOPMENT_TEAM: ''
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
 
 targets:
   SecondBrain:
@@ -19,16 +21,65 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+    dependencies:
+      - target: SecondBrainShare
+        embed: true
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Second Brain
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.charlesbeaumont.second-brain
+            CFBundleURLSchemes:
+              - secondbrain
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: com.charlesbeaumont.second-brain.capture
+            UIApplicationShortcutItemTitle: New Capture
+            UIApplicationShortcutItemIconSymbolName: plus.circle
     settings:
       base:
-        PRODUCT_NAME: 'Second Brain'
+        PRODUCT_NAME: "Second Brain"
         PRODUCT_BUNDLE_IDENTIFIER: com.charlesbeaumont.second-brain.ios
-        INFOPLIST_KEY_CFBundleDisplayName: 'Second Brain'
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: 'UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight'
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: 'UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight'
-        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
-        INFOPLIST_KEY_UIFileSharingEnabled: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        TARGETED_DEVICE_FAMILY: '1,2'
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  SecondBrainShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Second Brain
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_NAME: SecondBrainShare
+        PRODUCT_BUNDLE_IDENTIFIER: com.charlesbeaumont.second-brain.ios.share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES

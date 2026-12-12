@@ -4,6 +4,7 @@ struct CaptureSheet: View {
   @Bindable var model: BrainModel
   let theme: BrainTheme
   let initialTag: TagRef?
+  var initialText: String = ""
 
   @Environment(\.dismiss) private var dismiss
   @FocusState private var bodyFocused: Bool
@@ -46,23 +47,23 @@ struct CaptureSheet: View {
 
         Divider().overlay(theme.border)
 
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
           Image(systemName: "magnifyingglass")
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(theme.fgDim)
           TextField("Filter labels…", text: $tagFilter)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .font(.system(size: 14))
+            .font(.system(size: 15))
             .foregroundStyle(theme.fg)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(theme.border, lineWidth: 1))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
         .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
 
         List {
           ForEach(filteredEntities) { entity in
@@ -112,6 +113,9 @@ struct CaptureSheet: View {
     }
     .onAppear {
       if let initialTag { selectedTags.insert(initialTag) }
+      if !initialText.isEmpty && bodyText.isEmpty {
+        bodyText = initialText
+      }
       bodyFocused = true
     }
   }
