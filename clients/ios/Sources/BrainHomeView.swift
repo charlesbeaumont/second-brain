@@ -399,8 +399,7 @@ struct BrainHomeView: View {
                 .foregroundStyle(theme.fgDim)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 18)
-            .padding(.bottom, 10)
+            .padding(.vertical, 13)
             .background(theme.bg)
             .overlay(alignment: .bottom) {
               Rectangle().fill(theme.border).frame(height: 1)

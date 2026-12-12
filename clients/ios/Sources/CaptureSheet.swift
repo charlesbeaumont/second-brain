@@ -66,12 +66,12 @@ struct CaptureSheet: View {
             .foregroundStyle(theme.fg)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 13)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
+        .padding(.vertical, 15)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(theme.border, lineWidth: 1))
         .padding(.horizontal, 16)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.top, 20)
+        .padding(.bottom, 16)
 
         List {
           ForEach(filteredEntities) { entity in
