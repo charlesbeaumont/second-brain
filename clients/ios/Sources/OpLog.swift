@@ -234,6 +234,7 @@ struct BrainEntity: Identifiable, Hashable, Sendable {
   let status: ProjectStatus
   var snippetCount: Int = 0
   var openThreadCount: Int = 0
+  var latestAt: Double = 0
 
   var id: String { "\(type.rawValue):\(slug)" }
   var tagRef: TagRef { TagRef(type: type, slug: slug) }
@@ -553,6 +554,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
     var scopeStamp: Stamp?
     var status: ProjectStatus = .active
     var statusStamp: Stamp?
+    var latestAt: Double = 0
     var aliveStamp: Stamp?
     var deletedStamp: Stamp?
   }
@@ -575,6 +577,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
     var archivedAt: Double?
     var archiveStamp: Stamp?
     var createdAt: Double
+    var updatedAt: Double
     var createdStamp: Stamp?
     var tags: [String: TagEntry] = [:]
     var deletedStamp: Stamp?
@@ -601,7 +604,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
 
   func ensureSnippet(_ uuid: String, fallbackCreatedAt: Double) {
     if snippetMap[uuid] == nil {
-      snippetMap[uuid] = SnippetAcc(uuid: uuid, createdAt: fallbackCreatedAt)
+      snippetMap[uuid] = SnippetAcc(uuid: uuid, createdAt: fallbackCreatedAt, updatedAt: fallbackCreatedAt)
     }
   }
 
@@ -613,6 +616,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
       guard let type = op.entityType, let rawSlug = op.slug else { continue }
       let key = ensureEntity(type, rawSlug, fallbackName: op.name)
       guard var acc = entityMap[key] else { continue }
+      if op.ts > acc.latestAt { acc.latestAt = op.ts }
       if isNewer(stamp, than: acc.aliveStamp) { acc.aliveStamp = stamp }
       if let n = op.name?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty, isNewer(stamp, than: acc.nameStamp) {
         acc.name = n
@@ -652,6 +656,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
         acc.createdAt = created
         acc.createdStamp = stamp
       }
+      if op.ts > acc.updatedAt { acc.updatedAt = op.ts }
       if isNewer(stamp, than: acc.bodyStamp) {
         acc.body = body
         acc.bodyStamp = stamp
@@ -690,6 +695,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
         acc.body = body
         acc.bodyStamp = stamp
       }
+      if op.ts > acc.updatedAt { acc.updatedAt = op.ts }
       snippetMap[uuid] = acc
 
     case "snippet.setKind":
@@ -790,7 +796,8 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
         role: acc.role,
         description: acc.description,
         scope: acc.scope,
-        status: acc.status
+        status: acc.status,
+        latestAt: acc.latestAt
       )
     }
   }
@@ -808,10 +815,14 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
     }
 
     let isOpenThread = acc.archivedAt == nil && acc.kind == .thread && acc.status == .open
+    let activityTs = max(acc.createdAt, acc.updatedAt)
     if acc.archivedAt == nil {
       for tag in activeTags {
         livingEntities[tag.id]?.snippetCount += 1
         if isOpenThread { livingEntities[tag.id]?.openThreadCount += 1 }
+        if activityTs > (livingEntities[tag.id]?.latestAt ?? 0) {
+          livingEntities[tag.id]?.latestAt = activityTs
+        }
       }
     }
 
@@ -834,7 +845,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
     return $0.uuid < $1.uuid
   }
   let entities = livingEntities.values.sorted {
-    if $0.openThreadCount != $1.openThreadCount { return $0.openThreadCount > $1.openThreadCount }
+    if $0.latestAt != $1.latestAt { return $0.latestAt > $1.latestAt }
     if $0.snippetCount != $1.snippetCount { return $0.snippetCount > $1.snippetCount }
     return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
   }

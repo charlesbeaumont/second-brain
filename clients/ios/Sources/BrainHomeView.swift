@@ -21,6 +21,7 @@ struct BrainHomeView: View {
   @State private var selecting = false
   @State private var selectedIds: Set<String> = []
   @State private var bulkTagSheetPresented = false
+  @State private var confirmEmptyLogbook = false
 
   private var theme: BrainTheme {
     BrainTheme.resolved(name: model.themeName, colorScheme: colorScheme)
@@ -97,6 +98,16 @@ struct BrainHomeView: View {
         model.bulkAddTag(selectedIds, entity: entity)
         exitSelectionMode()
       }
+    }
+    .confirmationDialog(
+      "Empty Logbook?",
+      isPresented: $confirmEmptyLogbook,
+      titleVisibility: .visible
+    ) {
+      Button("Delete \(model.archivedSnippets.count) Items Permanently", role: .destructive) {
+        model.emptyLogbook()
+      }
+      Button("Cancel", role: .cancel) {}
     }
   }
 
@@ -318,6 +329,12 @@ struct BrainHomeView: View {
                       .foregroundStyle(theme.accent)
                   }
                 }
+                if entity.latestAt > 0 {
+                  Text(shortDate(Date(timeIntervalSince1970: entity.latestAt / 1000)))
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.fgDim.opacity(0.85))
+                }
                 Spacer()
                 Text("\(entity.snippetCount)")
                   .font(.system(size: 11, weight: .medium))
@@ -348,15 +365,20 @@ struct BrainHomeView: View {
     ) {
       LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
         if model.activeTab == .logbook && !model.archivedSnippets.isEmpty && !selecting {
-          HStack {
-            Spacer()
-            Button("Empty Logbook", role: .destructive) {
-              model.emptyLogbook()
-            }
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
+          Button {
+            confirmEmptyLogbook = true
+          } label: {
+            Text("Empty Logbook")
+              .font(.system(size: 13, weight: .medium))
+              .foregroundStyle(theme.fgSecondary)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 11)
+              .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
+              .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
           }
+          .padding(.horizontal, 16)
+          .padding(.top, 14)
+          .padding(.bottom, 4)
         }
         ForEach(computed.sections) { section in
           Section {

@@ -59,10 +59,15 @@ final class BrainModel {
   var hasPendingPush: Bool = false
   var lastError: String?
 
-  var activeTab: BrainTab = .date
+  var activeTab: BrainTab = .date {
+    didSet { if activeTab != oldValue { pinnedThreadStatus.removeAll() } }
+  }
   var searchText: String = ""
-  var selectedEntity: BrainEntity?
+  var selectedEntity: BrainEntity? {
+    didSet { if selectedEntity?.id != oldValue?.id { pinnedThreadStatus.removeAll() } }
+  }
   var daysVisible: Int = 30
+  var pinnedThreadStatus: [String: ThreadStatus] = [:]
   var themeName: String = UserDefaults.standard.string(forKey: "second-brain.theme") ?? "System" {
     didSet { UserDefaults.standard.set(themeName, forKey: "second-brain.theme") }
   }
@@ -239,8 +244,8 @@ final class BrainModel {
     }
 
     if activeTab == .threads {
-      let open = items.filter { $0.status == .open }
-      let resolved = items.filter { $0.status == .resolved }
+      let open = items.filter { (pinnedThreadStatus[$0.uuid] ?? $0.status) == .open }
+      let resolved = items.filter { (pinnedThreadStatus[$0.uuid] ?? $0.status) == .resolved }
       var out: [SnippetSection] = []
       if !open.isEmpty { out.append(SnippetSection(id: "open", title: "Active threads", subtitle: nil, items: open)) }
       if !resolved.isEmpty { out.append(SnippetSection(id: "resolved", title: "Resolved", subtitle: nil, items: resolved)) }
@@ -281,8 +286,10 @@ final class BrainModel {
       else if diffWeeks == 1 { title = "Last week" }
       else { title = "Week of \(fmt.string(from: ws))" }
       let sortedItems = (buckets[ws] ?? []).sorted { a, b in
-        let aOpen = (a.kind == .thread && a.status == .open) ? 1 : 0
-        let bOpen = (b.kind == .thread && b.status == .open) ? 1 : 0
+        let aStatus = pinnedThreadStatus[a.uuid] ?? a.status
+        let bStatus = pinnedThreadStatus[b.uuid] ?? b.status
+        let aOpen = (a.kind == .thread && aStatus == .open) ? 1 : 0
+        let bOpen = (b.kind == .thread && bStatus == .open) ? 1 : 0
         if selectedEntity != nil && aOpen != bOpen { return aOpen > bOpen }
         return a.createdAt > b.createdAt
       }
@@ -342,6 +349,9 @@ final class BrainModel {
 
   func toggleThread(_ snippet: BrainSnippet) {
     guard snippet.kind == .thread else { return }
+    if pinnedThreadStatus[snippet.uuid] == nil {
+      pinnedThreadStatus[snippet.uuid] = snippet.status
+    }
     let next: ThreadStatus = snippet.status == .resolved ? .open : .resolved
     commit([.snippetSetStatus(dev: store.deviceId, uuid: snippet.uuid, status: next)])
   }

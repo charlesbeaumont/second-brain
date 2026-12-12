@@ -262,11 +262,14 @@ export const filterSnippets = (
 export const sortClusterItems = (
   items: SnippetView[],
   prioritizeOpenThreads: boolean,
+  pinnedThreadStatus?: ReadonlyMap<number, ThreadStatus>,
 ): SnippetView[] =>
   [...items].sort((a, b) => {
     if (prioritizeOpenThreads) {
-      const aOpen = a.kind === 'thread' && a.status === 'open' ? 1 : 0
-      const bOpen = b.kind === 'thread' && b.status === 'open' ? 1 : 0
+      const aStatus = pinnedThreadStatus?.get(a.id) ?? a.status
+      const bStatus = pinnedThreadStatus?.get(b.id) ?? b.status
+      const aOpen = a.kind === 'thread' && aStatus === 'open' ? 1 : 0
+      const bOpen = b.kind === 'thread' && bStatus === 'open' ? 1 : 0
       if (aOpen !== bOpen) return bOpen - aOpen
     }
     return (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.id - a.id
@@ -336,7 +339,7 @@ export const buildEntityDirectory = (
   for (const snippet of snippets) {
     if (snippet.archivedAt) continue
     const refs = entityRefsForMode(snippet, type)
-    const ts = snippet.createdAt ?? 0
+    const ts = Math.max(snippet.updatedAt ?? 0, snippet.createdAt ?? 0)
     const isOpenThread = snippet.kind === 'thread' && snippet.status === 'open'
     for (const ref of refs) {
       countByEntity.set(ref.id, (countByEntity.get(ref.id) ?? 0) + 1)
@@ -359,13 +362,16 @@ export const buildEntityDirectory = (
     ...entity,
     count: countByEntity.get(entity.id) ?? entity.count,
     openThreadCount: openThreadsByEntity.get(entity.id) ?? 0,
-    latestAt: latestByEntity.get(entity.id) ?? entity.updatedAt ?? 0,
+    latestAt: Math.max(
+      latestByEntity.get(entity.id) ?? 0,
+      entity.updatedAt ?? 0,
+    ),
   }))
 
   if (!rawQuery.trim()) {
     items.sort(
       (a, b) =>
-        b.openThreadCount - a.openThreadCount ||
+        b.latestAt - a.latestAt ||
         b.count - a.count ||
         a.name.localeCompare(b.name),
     )
@@ -378,6 +384,7 @@ export const clusterSnippets = (
   snippets: SnippetView[],
   mode: ClusterMode,
   now: number,
+  pinnedThreadStatus?: ReadonlyMap<number, ThreadStatus>,
 ): ClusterGroup[] => {
   if (mode === 'logbook') {
     const items = [...snippets]
@@ -418,11 +425,19 @@ export const clusterSnippets = (
 
   if (mode === 'thread') {
     const open = sortClusterItems(
-      snippets.filter((s) => s.kind === 'thread' && s.status === 'open'),
+      snippets.filter(
+        (s) =>
+          s.kind === 'thread' &&
+          (pinnedThreadStatus?.get(s.id) ?? s.status) === 'open',
+      ),
       false,
     )
     const resolved = sortClusterItems(
-      snippets.filter((s) => s.kind === 'thread' && s.status === 'resolved'),
+      snippets.filter(
+        (s) =>
+          s.kind === 'thread' &&
+          (pinnedThreadStatus?.get(s.id) ?? s.status) === 'resolved',
+      ),
       false,
     )
     const groups: ClusterGroup[] = []
@@ -470,7 +485,7 @@ export const clusterSnippets = (
       label: entry.name,
       entityType: mode,
       entityId: entry.id,
-      items: sortClusterItems(entry.items, true),
+      items: sortClusterItems(entry.items, true, pinnedThreadStatus),
     })
   }
 

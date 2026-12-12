@@ -23,6 +23,7 @@ import type {
   ProjectScope,
   ProjectStatus,
   SnippetKind,
+  ThreadStatus,
 } from '../../packages/core/entities.js'
 import { CapturePopover, type DraftTag } from './CapturePopover.js'
 import { ClusterTabs, SearchBar } from './FilterHeader.js'
@@ -156,6 +157,10 @@ export const BrainApp = () => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [focusedId, setFocusedId] = useState<number | null>(null)
   const [focusedDirectoryIndex, setFocusedDirectoryIndex] = useState(0)
+  const [confirmEmptyLogbook, setConfirmEmptyLogbook] = useState(false)
+  const [pinnedThreadStatus, setPinnedThreadStatus] = useState<
+    Record<number, ThreadStatus>
+  >({})
   const [activePopover, setActivePopover] = useState<ActivePopover>(null)
   const [optimistic, setOptimistic] = useState<Record<number, OptimisticPatch>>(
     {},
@@ -468,12 +473,17 @@ export const BrainApp = () => {
       ? [...dateSlice.visible, ...semanticExtraSnippets]
       : dateSlice.visible
 
+  const pinnedThreadMap = new Map<number, ThreadStatus>(
+    Object.entries(pinnedThreadStatus).map(([k, v]) => [Number(k), v]),
+  )
+
   const clusters = showDirectory
     ? []
     : clusterSnippets(
         combinedSnippets,
         selectedEntity ? 'date' : clusterMode,
         now,
+        pinnedThreadMap,
       )
 
   const orderedVisibleIds: number[] = []
@@ -502,6 +512,8 @@ export const BrainApp = () => {
     setSelectedEntity(null)
     setShowExpandedAll(false)
     setFocusedDirectoryIndex(0)
+    setConfirmEmptyLogbook(false)
+    setPinnedThreadStatus({})
     if (mode === 'date') setDaysVisible(30)
   }
 
@@ -580,6 +592,9 @@ export const BrainApp = () => {
   const toggleThread = (snippet: SnippetView) => {
     if (snippet.kind !== 'thread') return
     const nextStatus = snippet.status === 'resolved' ? 'open' : 'resolved'
+    setPinnedThreadStatus((prev) =>
+      snippet.id in prev ? prev : { ...prev, [snippet.id]: snippet.status },
+    )
     runSnippetUpdate(
       snippet,
       {
@@ -1123,32 +1138,92 @@ export const BrainApp = () => {
             )}
 
             {clusterMode === 'logbook' && archivedSnippets.length > 0 && (
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  paddingTop: 10,
-                }}
-              >
-                <styled.button
-                  type="button"
-                  onClick={emptyLogbook}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: 6,
-                    border: '1px solid var(--border)',
-                    background: 'transparent',
-                    color: 'var(--danger)',
-                    fontSize: 11,
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    '&:hover': {
-                      background: 'var(--surface-hover)',
-                    },
-                  }}
-                >
-                  Empty Logbook
-                </styled.button>
+              <div style={{ paddingTop: 12, paddingBottom: 4 }}>
+                {confirmEmptyLogbook ? (
+                  <div
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '8px 12px',
+                      borderRadius: 9,
+                      border: '1px solid var(--border-strong)',
+                      background: 'var(--surface)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <span style={{ color: 'var(--fg-secondary)' }}>
+                      Delete {archivedSnippets.length} item
+                      {archivedSnippets.length === 1 ? '' : 's'} permanently?
+                    </span>
+                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <styled.button
+                        type="button"
+                        onClick={() => setConfirmEmptyLogbook(false)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 6,
+                          border: '1px solid var(--border)',
+                          background: 'var(--bg)',
+                          color: 'var(--fg-secondary)',
+                          fontSize: 12,
+                          cursor: 'pointer',
+                          '&:hover': {
+                            background: 'var(--surface-hover)',
+                            color: 'var(--fg)',
+                          },
+                        }}
+                      >
+                        Cancel
+                      </styled.button>
+                      <styled.button
+                        type="button"
+                        onClick={() => {
+                          setConfirmEmptyLogbook(false)
+                          emptyLogbook()
+                        }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 6,
+                          border: 'none',
+                          background: 'var(--danger)',
+                          color: '#FFFFFF',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          '&:hover': { opacity: 0.9 },
+                        }}
+                      >
+                        Empty Logbook
+                      </styled.button>
+                    </div>
+                  </div>
+                ) : (
+                  <styled.button
+                    type="button"
+                    onClick={() => setConfirmEmptyLogbook(true)}
+                    style={{
+                      width: '100%',
+                      padding: '9px 14px',
+                      borderRadius: 9,
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface)',
+                      color: 'var(--fg-secondary)',
+                      fontSize: 12,
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      '&:hover': {
+                        background: 'var(--surface-hover)',
+                        color: 'var(--danger)',
+                        borderColor: 'var(--border-strong)',
+                      },
+                    }}
+                  >
+                    Empty Logbook
+                  </styled.button>
+                )}
               </div>
             )}
 

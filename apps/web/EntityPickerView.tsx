@@ -13,6 +13,14 @@ const PLURAL_LABEL: Record<EntityType, string> = {
   topic: 'Topics',
 }
 
+const formatShortDate = (ts: number): string => {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const sameYear = d.getFullYear() === new Date().getFullYear()
+  const base = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return sameYear ? base : `${base} '${String(d.getFullYear()).slice(-2)}`
+}
+
 export type EntityPickerViewProps = {
   type: EntityType
   items: DirectoryItem[]
@@ -154,18 +162,47 @@ export const EntityPickerView = ({
                     {item.name}
                   </div>
                   {(item.role ||
-                    (item.type === 'project' && item.scope === 'personal')) && (
+                    (item.type === 'project' && item.scope === 'personal') ||
+                    item.latestAt > 0) && (
                     <div
                       style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
                         fontSize: 11,
                         color: 'var(--fg-dim)',
                         marginTop: 2,
                         overflow: 'hidden',
-                        textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {item.role ?? 'Personal'}
+                      {(item.role ||
+                        (item.type === 'project' &&
+                          item.scope === 'personal')) && (
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {item.role ?? 'Personal'}
+                        </span>
+                      )}
+                      {item.latestAt > 0 && (
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            opacity: 0.78,
+                            fontVariantNumeric: 'tabular-nums',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {item.role ||
+                          (item.type === 'project' && item.scope === 'personal')
+                            ? `· ${formatShortDate(item.latestAt)}`
+                            : formatShortDate(item.latestAt)}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

@@ -2,17 +2,17 @@ name: SecondBrain
 options:
   bundleIdPrefix: com.charlesbeaumont
   deploymentTarget:
-    iOS: "18.0"
-  xcodeVersion: "16.0"
+    iOS: '18.0'
+  xcodeVersion: '16.0'
 
 settings:
   base:
-    SWIFT_VERSION: "6.0"
+    SWIFT_VERSION: '6.0'
     SWIFT_STRICT_CONCURRENCY: complete
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: '1.0'
+    CURRENT_PROJECT_VERSION: '1'
+    DEVELOPMENT_TEAM: ''
 
 targets:
   SecondBrain:
@@ -54,10 +54,10 @@ targets:
             UIApplicationShortcutItemIconSymbolName: plus.circle
     settings:
       base:
-        PRODUCT_NAME: "Second Brain"
+        PRODUCT_NAME: 'Second Brain'
         PRODUCT_BUNDLE_IDENTIFIER: com.charlesbeaumont.second-brain.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: '1,2'
 
   SecondBrainShare:
     type: app-extension
@@ -81,5 +81,5 @@ targets:
       base:
         PRODUCT_NAME: SecondBrainShare
         PRODUCT_BUNDLE_IDENTIFIER: com.charlesbeaumont.second-brain.ios.share
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: '1,2'
         APPLICATION_EXTENSION_API_ONLY: YES
