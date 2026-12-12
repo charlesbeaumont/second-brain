@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Vector-crisp sticky gooey teardrop pull-to-refresh (classic iOS rubber-band meniscus +
-/// stretching cubic-Bézier neck that thins like honey as you pull and snaps cleanly at threshold).
+/// stretching cubic-Bézier neck that thins as you pull and snaps cleanly at threshold).
 private struct StickyTeardropShape: Shape {
   var pull: CGFloat
   var threshold: CGFloat
@@ -20,12 +20,10 @@ private struct StickyTeardropShape: Shape {
     let progress = min(max(pull / threshold, 0), 1.0)
     let midX = rect.midX
 
-    // Head droplet descends smoothly with finger pull
     let headRadius: CGFloat = 11 + progress * 5.5
     let headCenterY: CGFloat = min(max(headRadius + 2, pull * 0.58), threshold * 0.72)
 
     if snapped {
-      // Detached crisp droplet once snapped off the ceiling
       path.addEllipse(
         in: CGRect(
           x: midX - headRadius,
@@ -37,17 +35,13 @@ private struct StickyTeardropShape: Shape {
       return path
     }
 
-    // Ceiling meniscus clings to y = 0 and narrows into a sticky neck as you pull further
     let anchorHalfW: CGFloat = (28 + (1 - progress) * 22) * min(progress * 3.0, 1.0)
     let neckHalfW: CGFloat = max(2.2, headRadius * (0.82 - progress * 0.62))
     let neckY: CGFloat = headCenterY * 0.44
 
-    // Start top-left along ceiling
     path.move(to: CGPoint(x: midX - anchorHalfW, y: 0))
-    // Top ceiling edge right
     path.addLine(to: CGPoint(x: midX + anchorHalfW, y: 0))
 
-    // Right sticky meniscus curving inward to the thin waist, then out onto the right side of the droplet
     path.addCurve(
       to: CGPoint(x: midX + neckHalfW, y: neckY),
       control1: CGPoint(x: midX + anchorHalfW * 0.42, y: 0),
@@ -59,7 +53,6 @@ private struct StickyTeardropShape: Shape {
       control2: CGPoint(x: midX + headRadius, y: headCenterY - headRadius * 0.55)
     )
 
-    // Bottom semicircle of the pulled liquid droplet
     path.addArc(
       center: CGPoint(x: midX, y: headCenterY),
       radius: headRadius,
@@ -68,7 +61,6 @@ private struct StickyTeardropShape: Shape {
       clockwise: false
     )
 
-    // Left side curving back up through the sticky waist to the top-left ceiling anchor
     path.addCurve(
       to: CGPoint(x: midX - neckHalfW, y: neckY),
       control1: CGPoint(x: midX - headRadius, y: headCenterY - headRadius * 0.55),
@@ -85,7 +77,16 @@ private struct StickyTeardropShape: Shape {
   }
 }
 
-/// Top-pinned sticky gooey pull-to-refresh ScrollView with zero layout-jitter feedback loop.
+private enum RefreshPhase: Equatable {
+  case idle
+  case pulling
+  case snapped
+  case refreshing
+  case settling
+}
+
+/// Top-pinned sticky gooey pull-to-refresh ScrollView backed by an explicit state machine
+/// (idle -> pulling -> snapped -> refreshing -> settling -> idle) so the gooey neck never flashes back.
 struct GooeyRefreshScrollView<Content: View>: View {
   let accent: Color
   let isRefreshing: Bool
@@ -94,19 +95,18 @@ struct GooeyRefreshScrollView<Content: View>: View {
 
   private let threshold: CGFloat = 88
   @State private var pullDistance: CGFloat = 0
-  @State private var armed = false
-  @State private var localRefreshing = false
+  @State private var phase: RefreshPhase = .idle
   @State private var spinAngle: Double = 0
 
-  private var showingLoader: Bool {
-    localRefreshing || isRefreshing
+  private var showSpacer: Bool {
+    phase == .refreshing
   }
 
   var body: some View {
     ZStack(alignment: .top) {
       ScrollView {
         VStack(spacing: 0) {
-          if showingLoader {
+          if showSpacer {
             Color.clear
               .frame(height: 54)
               .transition(.opacity)
@@ -118,35 +118,53 @@ struct GooeyRefreshScrollView<Content: View>: View {
         max(0, -(geo.contentOffset.y + geo.contentInsets.top))
       } action: { _, newPull in
         pullDistance = newPull
-        if !showingLoader {
-          if newPull >= threshold && !armed {
-            armed = true
+        switch phase {
+        case .idle:
+          if newPull > 3 && !isRefreshing {
+            phase = .pulling
+          }
+        case .pulling:
+          if newPull >= threshold {
+            phase = .snapped
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+          } else if newPull <= 1 {
+            phase = .idle
+          }
+        case .snapped:
+          // Never drop back to .pulling once snapped; release triggers .refreshing
+          break
+        case .refreshing:
+          break
+        case .settling:
+          if newPull <= 1 {
+            phase = .idle
           }
         }
       }
-      .onScrollPhaseChange { _, newPhase in
-        if (newPhase == .decelerating || newPhase == .idle) && armed && !showingLoader {
-          armed = false
+      .onScrollPhaseChange { _, scrollPhase in
+        if (scrollPhase == .decelerating || scrollPhase == .idle) && phase == .snapped {
           triggerRefresh()
         }
       }
 
-      // Overlay sits outside ScrollView layout so pulling never causes scroll jitter
-      if showingLoader {
+      if phase == .refreshing {
         refreshingDroplet
           .frame(height: 54)
-          .transition(.scale(scale: 0.7).combined(with: .opacity))
+          .transition(.scale(scale: 0.78).combined(with: .opacity))
           .allowsHitTesting(false)
-      } else if pullDistance > 3 {
+      } else if (phase == .pulling || phase == .snapped) && pullDistance > 3 {
         let progress = min(pullDistance / threshold, 1.0)
         let headRadius: CGFloat = 11 + progress * 5.5
         let headY: CGFloat = min(max(headRadius + 2, pullDistance * 0.58), threshold * 0.72)
 
         ZStack(alignment: .top) {
-          StickyTeardropShape(pull: pullDistance, threshold: threshold, snapped: armed)
-            .fill(accent)
-            .shadow(color: accent.opacity(0.22), radius: 6, y: 3)
+          StickyTeardropShape(
+            pull: pullDistance,
+            threshold: threshold,
+            snapped: phase == .snapped
+          )
+          .fill(accent)
+          .shadow(color: accent.opacity(0.22), radius: 6, y: 3)
 
           if progress > 0.25 {
             Image(systemName: "arrow.clockwise")
@@ -163,7 +181,7 @@ struct GooeyRefreshScrollView<Content: View>: View {
         .allowsHitTesting(false)
       }
     }
-    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showingLoader)
+    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: showSpacer)
   }
 
   private var refreshingDroplet: some View {
@@ -186,9 +204,9 @@ struct GooeyRefreshScrollView<Content: View>: View {
   }
 
   private func triggerRefresh() {
-    guard !localRefreshing else { return }
-    withAnimation(.spring(response: 0.3, dampingFraction: 0.76)) {
-      localRefreshing = true
+    guard phase != .refreshing else { return }
+    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+      phase = .refreshing
     }
     Task {
       let start = Date()
@@ -199,7 +217,7 @@ struct GooeyRefreshScrollView<Content: View>: View {
       }
       await MainActor.run {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-          localRefreshing = false
+          phase = pullDistance <= 1 ? .idle : .settling
         }
       }
     }

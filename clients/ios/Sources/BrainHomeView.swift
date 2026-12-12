@@ -99,15 +99,13 @@ struct BrainHomeView: View {
         exitSelectionMode()
       }
     }
-    .confirmationDialog(
-      "Empty Logbook?",
-      isPresented: $confirmEmptyLogbook,
-      titleVisibility: .visible
-    ) {
-      Button("Delete \(model.archivedSnippets.count) Items Permanently", role: .destructive) {
+    .alert("Empty Logbook?", isPresented: $confirmEmptyLogbook) {
+      Button("Cancel", role: .cancel) {}
+      Button("Delete All", role: .destructive) {
         model.emptyLogbook()
       }
-      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Permanently delete \(model.archivedSnippets.count) archived item\(model.archivedSnippets.count == 1 ? "" : "s")?")
     }
   }
 
@@ -242,9 +240,11 @@ struct BrainHomeView: View {
         }
       }
       .padding(.horizontal, 16)
+      .padding(.top, 2)
+      .padding(.bottom, 12)
+      .contentShape(Rectangle())
     }
-    .padding(.top, 2)
-    .padding(.bottom, 12)
+    .contentShape(Rectangle())
   }
 
   private func selectedEntityBar(_ entity: BrainEntity) -> some View {

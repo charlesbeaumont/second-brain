@@ -55,23 +55,23 @@ struct CaptureSheet: View {
 
         Divider().overlay(theme.border)
 
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           Image(systemName: "magnifyingglass")
-            .font(.system(size: 14, weight: .medium))
+            .font(.system(size: 13, weight: .medium))
             .foregroundStyle(theme.fgDim)
           TextField("Filter labels…", text: $tagFilter)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .font(.system(size: 15))
+            .font(.system(size: 14))
             .foregroundStyle(theme.fg)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 15)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(theme.border, lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.border, lineWidth: 1))
         .padding(.horizontal, 16)
-        .padding(.top, 20)
-        .padding(.bottom, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
 
         List {
           ForEach(filteredEntities) { entity in
