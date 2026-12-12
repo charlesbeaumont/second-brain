@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./resources/AppIcon-1024.png" alt="Second Brain" width="112" height="112" />
+  <img src="./resources/AppIcon-1024.png" alt="Second Brain" width="120" height="120" />
   <h1>Second Brain</h1>
   <p>
     A fast, keyboard-first personal second brain on <strong>@based/sdk</strong>.<br />
@@ -9,9 +9,9 @@
     <a href="https://github.com/charlesbeaumont/second-brain/releases">
       <img src="https://img.shields.io/github/v/release/charlesbeaumont/second-brain?display_name=tag&style=flat-square&color=0F2540" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-2B2623?style=flat-square" alt="macOS" />
-    <img src="https://img.shields.io/badge/iOS-SwiftUI-2B2623?style=flat-square" alt="iOS" />
-    <img src="https://img.shields.io/badge/Sync-Cloudflare%20D1-2B2623?style=flat-square" alt="Cloudflare D1" />
+    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-0F2540?style=flat-square" alt="macOS" />
+    <img src="https://img.shields.io/badge/iOS-SwiftUI-0F2540?style=flat-square" alt="iOS" />
+    <img src="https://img.shields.io/badge/Sync-Cloudflare%20D1-0F2540?style=flat-square" alt="Cloudflare D1" />
   </p>
 </div>
 
@@ -30,7 +30,22 @@
 - **Hybrid lexical + vector search:** Instant keyword & `/tag` filtering combined with bilingual semantic recall via Based `vector` + OpenRouter embeddings (vectors stay local on Mac).
 - **15 built-in themes + JSON editor:** Includes Japanese-inspired palettes (`Washi Bengara`, `Kyoto Matcha`, `Kanagawa Wave`, `Kanagawa Lotus`) alongside `Ember`, `Linear Dark`, `Tokyo Night`, `Catppuccin`, `Rosé Pine`, `Things Paper`, and `Claude Warm`.
 - **Delta sync over Cloudflare D1:** Compact v2 op-CRDT synced across Mac & iOS via a personal Cloudflare Worker + D1 SQLite (`cloud/sync-worker/`, `$0/mo` free tier).
+- **Native macOS & iOS apps:** Self-contained `/Applications/Second Brain.app` (Tauri v2, `<30 ms` menu-bar wake, Twin Mind woodblock icon) and zero-dependency Swift 6 / SwiftUI iPhone app (`clients/ios/`) with Share Sheet extension, Quick Action, App Intent, Things-style swipe-to-select bulk bar, and custom sticky teardrop pull-to-refresh.
 - **MCP Server + Inline MCP Apps UI:** Local stdio/HTTP MCP server (`clients/mcp/`) exposing 7 tools and an interactive inline card (`ui://second-brain/app.html`) for Claude Desktop.
+
+## Project Layout
+
+```text
+packages/core/          Pure TypeScript domain (entities, clustering, themes, markdown, op-CRDT)
+functions/              Based server functions (queries, mutations, embeddings, Cloudflare sync)
+apps/web/               Based SSR + React 19 UI
+clients/
+  desktop/              Tauri v2 macOS shell & menu-bar tray
+  ios/                  Native SwiftUI iPhone app + Share Sheet extension
+  mcp/                  Local MCP server + inline MCP Apps UI
+cloud/sync-worker/      Personal Cloudflare Worker + D1 monotonic op-log relay
+test/                   Based backend, op-log, and browser e2e suites
+```
 
 ## Install
 

@@ -1,16 +1,1 @@
-{
-  "default": {
-    "identifier": "default",
-    "description": "Default capability for Second Brain main window",
-    "remote": {
-      "urls": ["http://127.0.0.1:1234/*", "http://localhost:1234/*"]
-    },
-    "local": true,
-    "windows": ["main"],
-    "permissions": [
-      "core:default",
-      "core:window:allow-start-dragging",
-      "core:window:allow-toggle-maximize"
-    ]
-  }
-}
+{"default":{"identifier":"default","description":"Default capability for Second Brain main window","remote":{"urls":["http://127.0.0.1:1234/*","http://localhost:1234/*"]},"local":true,"windows":["main"],"permissions":["core:default","core:window:allow-start-dragging","core:window:allow-toggle-maximize"]}}
