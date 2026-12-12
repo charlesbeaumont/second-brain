@@ -1,14 +1,18 @@
-// The Second Brain icon (V9 leaning three-stone cairn) with washi/hanko texture,
-// in traditional Japanese colours (dentō-shoku, catalogued on nipponcolors.com).
+// Second Brain — Twin Mind (Split Orb) icon in traditional Japanese colours (dentō-shoku).
 //
-// Colours:
-//   SHIRONERI 白練 #FCFAF2   TORINOKO 鳥の子 #DAC9A6   KINARI 生成 #FBFAF5
-//   BENGARA 弁柄 #9A5034     KAKISHIBU 柿渋 #A35E47    KUCHIBA 朽葉 #E2943B
-//   KON 紺 #0F2540           SUMI 墨 #1C1C1C           UGUISU 鶯 #6C6A2D
+// Two hand-carved hemispheres separated by a clean vertical channel of paper — First Mind &
+// Second Brain — printed like a Kyoto woodblock / hanko stamp on textured washi.
+//
+// Colours from nipponcolors.com:
+//   SHIRONERI 白練 #FCFAF2   KINARI 生成 #FBFAF5   TORINOKO 鳥の子 #DAC9A6
+//   KON 紺 #0F2540           SUMI 墨 #1C1C1C       AI 藍 #0D5661
+//   BENGARA 弁柄 #9A5034     KAKISHIBU 柿渋 #A35E47 SYOJYOHI 猩々緋 #E83015
+//   KUCHIBA 朽葉 #E2943B     UGUISU 鶯 #6C6A2D
 //
 // Usage:
-//   swift scripts/icon-brain.swift <out-dir> [name …]
-//   swift scripts/icon-brain.swift --tray <out-path>
+//   swift scripts/icon-brain.swift <out-dir> [variant …]
+//   swift scripts/icon-brain.swift --tray <out-png>
+//   swift scripts/icon-brain.swift --ios <out-png>
 import AppKit
 import CoreGraphics
 
@@ -20,19 +24,15 @@ struct Variant {
 }
 
 let variants: [Variant] = [
-  Variant(name: "1-bengara-shironeri", tile: 0xFCFAF2, ink: 0x9A5034, note: "Bengara on Shironeri"),
-  Variant(name: "2-kakishibu-torinoko", tile: 0xDAC9A6, ink: 0xA35E47, note: "Kakishibu on Torinoko"),
-  Variant(name: "3-sumi-kinari", tile: 0xFBFAF5, ink: 0x1C1C1C, note: "Sumi on Kinari"),
-  Variant(name: "4-kon-shironeri", tile: 0xFCFAF2, ink: 0x0F2540, note: "Kon on Shironeri"),
-  Variant(name: "5-kuchiba-sumi", tile: 0x1C1C1C, ink: 0xE2943B, note: "Kuchiba on Sumi"),
-  Variant(name: "6-shironeri-bengara", tile: 0x9A5034, ink: 0xFCFAF2, note: "Shironeri on Bengara"),
-  Variant(name: "7-uguisu-kinari", tile: 0xFBFAF5, ink: 0x6C6A2D, note: "Uguisu on Kinari"),
-  Variant(name: "8-kuchiba-kon", tile: 0x0F2540, ink: 0xE2943B, note: "Kuchiba on Kon"),
+  Variant(name: "1-kon-shironeri", tile: 0xFCFAF2, ink: 0x0F2540, note: "Kon (deep navy) on Shironeri (silk-white)"),
+  Variant(name: "2-sumi-kinari", tile: 0xFBFAF5, ink: 0x1C1C1C, note: "Sumi (ink) on Kinari (unbleached paper)"),
+  Variant(name: "3-ai-shironeri", tile: 0xFCFAF2, ink: 0x0D5661, note: "Ai (indigo) on Shironeri"),
+  Variant(name: "4-bengara-shironeri", tile: 0xFCFAF2, ink: 0x9A5034, note: "Bengara (red iron oxide) on Shironeri"),
+  Variant(name: "5-kakishibu-torinoko", tile: 0xDAC9A6, ink: 0xA35E47, note: "Kakishibu (persimmon) on Torinoko"),
+  Variant(name: "6-shironeri-kon", tile: 0x0F2540, ink: 0xFCFAF2, note: "Shironeri on Kon (navy)"),
+  Variant(name: "7-kuchiba-kon", tile: 0x0F2540, ink: 0xE2943B, note: "Kuchiba (autumn gold) on Kon"),
+  Variant(name: "8-syojyohi-shironeri", tile: 0xFCFAF2, ink: 0xE83015, note: "Syojyohi (hanko vermilion) on Shironeri"),
 ]
-
-let args = Array(CommandLine.arguments.dropFirst())
-let outDir = args.first ?? "."
-let wanted = Set(args.dropFirst())
 
 let size: CGFloat = 1024
 let body = CGRect(x: 100, y: 100, width: 824, height: 824)
@@ -68,132 +68,74 @@ struct RNG {
     s ^= s << 17
     return CGFloat(s % 1_000_000) / 1_000_000
   }
+  mutating func j(_ v: CGFloat, _ amp: CGFloat = 5) -> CGFloat { v + (next() - 0.5) * amp }
 }
 
-/// Maps normalized 0..100 SVG coordinates (tile at 4..96) into CoreGraphics 1024×1024 (tile at 100..924),
-/// with a tiny seeded hand-cut nudge so the print never looks machine-perfect.
-func pt(_ sx: CGFloat, _ sy: CGFloat, jitter: CGFloat, rng: inout RNG) -> CGPoint {
-  let scale: CGFloat = 824.0 / 92.0
-  let dx = (rng.next() - 0.5) * jitter
-  let dy = (rng.next() - 0.5) * jitter
-  return CGPoint(
-    x: 100.0 + (sx - 4.0) * scale + dx,
-    y: 924.0 - (sy - 4.0) * scale + dy
-  )
+/// Twin Mind (Split Orb): two facing hemispheres separated by a crisp vertical paper channel.
+func twinMindPath(center c: CGPoint, radius R: CGFloat, gap: CGFloat, rng: inout RNG?) -> CGPath {
+  let p = CGMutablePath()
+  let halfAngle = acos(gap / R)
+  let topY = c.y + sin(halfAngle) * R
+  let botY = c.y - sin(halfAngle) * R
+  let leftBow = rng?.j(c.x - gap - 8) ?? (c.x - gap - 4)
+  let rightBow = rng?.j(c.x + gap + 8) ?? (c.x + gap + 4)
+
+  // Left hemisphere
+  p.addArc(center: c, radius: R, startAngle: .pi - halfAngle, endAngle: .pi + halfAngle, clockwise: false)
+  p.addQuadCurve(to: CGPoint(x: c.x - gap, y: topY), control: CGPoint(x: leftBow, y: c.y))
+  p.closeSubpath()
+
+  // Right hemisphere
+  p.addArc(center: c, radius: R, startAngle: -halfAngle, endAngle: halfAngle, clockwise: false)
+  p.addQuadCurve(to: CGPoint(x: c.x + gap, y: botY), control: CGPoint(x: rightBow, y: c.y))
+  p.closeSubpath()
+
+  return p
 }
 
-func addStone(
-  to path: CGMutablePath,
-  start: (CGFloat, CGFloat),
-  curves: [((CGFloat, CGFloat), (CGFloat, CGFloat), (CGFloat, CGFloat))],
-  jitter: CGFloat,
-  rng: inout RNG
+func drawWashiAndInk(
+  ctx: CGContext,
+  tileRect: CGRect,
+  clipPath: CGPath,
+  markCenter: CGPoint,
+  markRadius: CGFloat,
+  markGap: CGFloat,
+  variant v: Variant
 ) {
-  let p0 = pt(start.0, start.1, jitter: jitter, rng: &rng)
-  path.move(to: p0)
-  for (i, seg) in curves.enumerated() {
-    let c1 = pt(seg.0.0, seg.0.1, jitter: jitter, rng: &rng)
-    let c2 = pt(seg.1.0, seg.1.1, jitter: jitter, rng: &rng)
-    let end = i == curves.count - 1 ? p0 : pt(seg.2.0, seg.2.1, jitter: jitter, rng: &rng)
-    path.addCurve(to: end, control1: c1, control2: c2)
-  }
-  path.closeSubpath()
-}
-
-/// V9 — Leaning three-stone river cairn with bold crown pebble.
-func brainMark(jitter: CGFloat = 4.0, rng: inout RNG) -> CGPath {
-  let path = CGMutablePath()
-
-  // Top crown stone
-  addStone(
-    to: path,
-    start: (34, 34.5),
-    curves: [
-      ((32, 23.5), (42, 18.5), (52, 20.5)),
-      ((61, 22.5), (63.5, 31), (59, 38)),
-      ((54, 42), (37, 41.5), (34, 34.5)),
-    ],
-    jitter: jitter,
-    rng: &rng
-  )
-
-  // Middle leaning stone
-  addStone(
-    to: path,
-    start: (32, 54),
-    curves: [
-      ((30, 43.5), (45, 40.5), (59.5, 42)),
-      ((72, 43.5), (78.5, 48.5), (75, 57)),
-      ((71.5, 62), (35.5, 61.5), (32, 54)),
-    ],
-    jitter: jitter,
-    rng: &rng
-  )
-
-  // Grounded base stone
-  addStone(
-    to: path,
-    start: (19.5, 73),
-    curves: [
-      ((19.5, 62), (35, 60.5), (51.5, 61.5)),
-      ((68, 62.5), (80, 66.5), (77.5, 75.5)),
-      ((75, 82), (20.5, 81), (19.5, 73)),
-    ],
-    jitter: jitter,
-    rng: &rng
-  )
-
-  return path
-}
-
-func render(_ v: Variant) -> CGImage {
-  var rng = RNG(s: 0x5EED_C209)
-  let ctx = CGContext(
-    data: nil,
-    width: Int(size),
-    height: Int(size),
-    bitsPerComponent: 8,
-    bytesPerRow: 0,
-    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-  )!
-  let tile = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
+  var rng = RNG(s: 0x5EED_CA55)
   let darkTile = luminance(v.tile) < 0.45
 
   ctx.saveGState()
-  ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: rgb(0x000000, 0.28))
-  ctx.addPath(tile)
-  ctx.setFillColor(rgb(v.tile))
-  ctx.fillPath()
-  ctx.restoreGState()
-
-  ctx.saveGState()
-  ctx.addPath(tile)
+  ctx.addPath(clipPath)
   ctx.clip()
+
   let grad = CGGradient(
     colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
     colors: [shade(v.tile, 0.95), shade(v.tile, 1.03)] as CFArray,
     locations: [0, 1]
   )!
-  ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 100), end: CGPoint(x: 0, y: 924), options: [])
+  ctx.drawLinearGradient(
+    grad,
+    start: CGPoint(x: 0, y: tileRect.minY),
+    end: CGPoint(x: 0, y: tileRect.maxY),
+    options: []
+  )
 
-  // Washi grain
+  // Washi fine grain (70,000 specks)
   for _ in 0..<70_000 {
-    let x = 100 + rng.next() * 824
-    let y = 100 + rng.next() * 824
+    let x = tileRect.minX + rng.next() * tileRect.width
+    let y = tileRect.minY + rng.next() * tileRect.height
     let s = 1 + rng.next() * 2.2
     let light = rng.next() > 0.5
-    ctx.setFillColor(
-      light ? rgb(0xFFFFFF, 0.05 + rng.next() * 0.05) : rgb(0x5A4630, 0.035 + rng.next() * 0.04)
-    )
+    ctx.setFillColor(light ? rgb(0xFFFFFF, 0.05 + rng.next() * 0.05) : rgb(0x5A4630, 0.035 + rng.next() * 0.04))
     ctx.fill(CGRect(x: x, y: y, width: s, height: s))
   }
 
-  // Kozo fibres
+  // 70 kozo fibres
   ctx.setLineCap(.round)
   for _ in 0..<70 {
-    let x = 100 + rng.next() * 824
-    let y = 100 + rng.next() * 824
+    let x = tileRect.minX + rng.next() * tileRect.width
+    let y = tileRect.minY + rng.next() * tileRect.height
     let len = 60 + rng.next() * 170
     let ang = rng.next() * .pi
     let bend = (rng.next() - 0.5) * 50
@@ -207,18 +149,21 @@ func render(_ v: Variant) -> CGImage {
     ctx.strokePath()
   }
 
-  // Printed V9 cairn
-  let shape = brainMark(jitter: 4.0, rng: &rng)
+  // Printed woodblock Twin Mind mark
+  var optionalRng: RNG? = rng
+  let shape = twinMindPath(center: markCenter, radius: markRadius, gap: markGap, rng: &optionalRng)
+  rng = optionalRng!
+
   ctx.saveGState()
   ctx.addPath(shape)
   ctx.clip()
   ctx.setFillColor(rgb(v.ink))
-  ctx.fill(body)
+  ctx.fill(tileRect)
 
-  // Ink mottling
+  // 260 ink density blotches
   for _ in 0..<260 {
-    let x = 180 + rng.next() * 664
-    let y = 180 + rng.next() * 664
+    let x = markCenter.x - markRadius + rng.next() * (markRadius * 2)
+    let y = markCenter.y - markRadius + rng.next() * (markRadius * 2)
     let r = 30 + rng.next() * 90
     if darkTile {
       ctx.setFillColor(rng.next() > 0.5 ? rgb(0xFFFFFF, 0.05) : rgb(v.tile, 0.035))
@@ -228,32 +173,50 @@ func render(_ v: Variant) -> CGImage {
     ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
   }
 
-  // Paper showing through
+  // 26,000 paper show-through specks
   for _ in 0..<26_000 {
-    let x = 180 + rng.next() * 664
-    let y = 180 + rng.next() * 664
+    let x = markCenter.x - markRadius + rng.next() * (markRadius * 2)
+    let y = markCenter.y - markRadius + rng.next() * (markRadius * 2)
     let s = 1 + rng.next() * 2.6
     ctx.setFillColor(rgb(v.tile, darkTile ? 0.05 + rng.next() * 0.12 : 0.10 + rng.next() * 0.22))
     ctx.fill(CGRect(x: x, y: y, width: s, height: s))
   }
   ctx.restoreGState()
 
-  // Stamp rim
+  // 3px pooled ink stamp rim
   ctx.addPath(shape)
   ctx.setStrokeColor(darkTile ? rgb(v.tile, 0.25) : rgb(0x000000, 0.10))
   ctx.setLineWidth(3)
   ctx.strokePath()
   ctx.restoreGState()
+}
 
-  // Subtle inner edge on dark tiles
-  ctx.addPath(
-    CGPath(
-      roundedRect: body.insetBy(dx: 1.5, dy: 1.5),
-      cornerWidth: radius - 1,
-      cornerHeight: radius - 1,
-      transform: nil
-    )
+func renderMac(_ v: Variant) -> CGImage {
+  let ctx = CGContext(
+    data: nil, width: Int(size), height: Int(size), bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+  )!
+  let tile = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
+  let darkTile = luminance(v.tile) < 0.45
+
+  ctx.saveGState()
+  ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: rgb(0x000000, 0.28))
+  ctx.addPath(tile)
+  ctx.setFillColor(rgb(v.tile))
+  ctx.fillPath()
+  ctx.restoreGState()
+
+  drawWashiAndInk(
+    ctx: ctx,
+    tileRect: body,
+    clipPath: tile,
+    markCenter: CGPoint(x: 512, y: 512),
+    markRadius: 254,
+    markGap: 22,
+    variant: v
   )
+
+  ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 1.5, dy: 1.5), cornerWidth: radius - 1, cornerHeight: radius - 1, transform: nil))
   ctx.setStrokeColor(rgb(0xFFFFFF, darkTile ? 0.16 : 0.0))
   ctx.setLineWidth(3)
   ctx.strokePath()
@@ -261,139 +224,62 @@ func render(_ v: Variant) -> CGImage {
   return ctx.makeImage()!
 }
 
+/// Full-bleed 1024x1024 iOS AppIcon (iOS applies its own squircle mask & shadow).
+func renderIos(_ v: Variant) -> CGImage {
+  let full = CGRect(x: 0, y: 0, width: size, height: size)
+  let ctx = CGContext(
+    data: nil, width: Int(size), height: Int(size), bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+  )!
+  let clip = CGPath(rect: full, transform: nil)
+  drawWashiAndInk(
+    ctx: ctx,
+    tileRect: full,
+    clipPath: clip,
+    markCenter: CGPoint(x: 512, y: 512),
+    markRadius: 312,
+    markGap: 27,
+    variant: v
+  )
+  return ctx.makeImage()!
+}
+
+/// Crisp 44x44 (@2x 22pt) macOS menu-bar template icon (pure black silhouette on transparent).
 func renderTray() -> CGImage {
-  var rng = RNG(s: 0x5EED_C209)
   let s: CGFloat = 44
   let ctx = CGContext(
-    data: nil,
-    width: Int(s),
-    height: Int(s),
-    bitsPerComponent: 8,
-    bytesPerRow: 0,
-    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    data: nil, width: Int(s), height: Int(s), bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
   )!
-  ctx.scaleBy(x: s / 740, y: s / 740)
-  ctx.translateBy(x: -142, y: -142)
-  let shape = brainMark(jitter: 0, rng: &rng)
-  ctx.addPath(shape)
+  var noRng: RNG? = nil
+  let mark = twinMindPath(center: CGPoint(x: s / 2, y: s / 2), radius: 15.5, gap: 2.2, rng: &noRng)
+  ctx.addPath(mark)
   ctx.setFillColor(rgb(0x000000, 1))
   ctx.fillPath()
   return ctx.makeImage()!
 }
 
-func renderIos(_ v: Variant) -> CGImage {
-  var rng = RNG(s: 0x5EED_C209)
-  let full = CGRect(x: 0, y: 0, width: size, height: size)
-  let ctx = CGContext(
-    data: nil,
-    width: Int(size),
-    height: Int(size),
-    bitsPerComponent: 8,
-    bytesPerRow: 0,
-    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-  )!
-  let darkTile = luminance(v.tile) < 0.45
-
-  let grad = CGGradient(
-    colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-    colors: [shade(v.tile, 0.95), shade(v.tile, 1.03)] as CFArray,
-    locations: [0, 1]
-  )!
-  ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size), options: [])
-
-  for _ in 0..<85_000 {
-    let x = rng.next() * size
-    let y = rng.next() * size
-    let s = 1 + rng.next() * 2.2
-    let light = rng.next() > 0.5
-    ctx.setFillColor(
-      light ? rgb(0xFFFFFF, 0.05 + rng.next() * 0.05) : rgb(0x5A4630, 0.035 + rng.next() * 0.04)
-    )
-    ctx.fill(CGRect(x: x, y: y, width: s, height: s))
-  }
-
-  ctx.setLineCap(.round)
-  for _ in 0..<85 {
-    let x = rng.next() * size
-    let y = rng.next() * size
-    let len = 70 + rng.next() * 200
-    let ang = rng.next() * .pi
-    let bend = (rng.next() - 0.5) * 60
-    ctx.move(to: CGPoint(x: x, y: y))
-    ctx.addQuadCurve(
-      to: CGPoint(x: x + cos(ang) * len, y: y + sin(ang) * len),
-      control: CGPoint(x: x + cos(ang) * len / 2 + bend, y: y + sin(ang) * len / 2 - bend)
-    )
-    ctx.setStrokeColor(darkTile ? rgb(0xFFFFFF, 0.06) : rgb(0x6B5536, 0.07 + rng.next() * 0.05))
-    ctx.setLineWidth(1.3 + rng.next() * 1.5)
-    ctx.strokePath()
-  }
-
-  // Scale mark up slightly from 824-tile proportion to 1024 full-bleed iOS canvas
-  ctx.saveGState()
-  ctx.translateBy(x: 512, y: 512)
-  ctx.scaleBy(x: 1024.0 / 824.0, y: 1024.0 / 824.0)
-  ctx.translateBy(x: -512, y: -512)
-  let shape = brainMark(jitter: 4.0, rng: &rng)
-  ctx.saveGState()
-  ctx.addPath(shape)
-  ctx.clip()
-  ctx.setFillColor(rgb(v.ink))
-  ctx.fill(full)
-
-  for _ in 0..<260 {
-    let x = 160 + rng.next() * 704
-    let y = 160 + rng.next() * 704
-    let r = 30 + rng.next() * 90
-    if darkTile {
-      ctx.setFillColor(rng.next() > 0.5 ? rgb(0xFFFFFF, 0.05) : rgb(v.tile, 0.035))
-    } else {
-      ctx.setFillColor(rng.next() > 0.5 ? rgb(0xFFFFFF, 0.025) : rgb(0x000000, 0.03))
-    }
-    ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-  }
-
-  for _ in 0..<26_000 {
-    let x = 160 + rng.next() * 704
-    let y = 160 + rng.next() * 704
-    let s = 1 + rng.next() * 2.6
-    ctx.setFillColor(rgb(v.tile, darkTile ? 0.05 + rng.next() * 0.12 : 0.10 + rng.next() * 0.22))
-    ctx.fill(CGRect(x: x, y: y, width: s, height: s))
-  }
-  ctx.restoreGState()
-
-  ctx.addPath(shape)
-  ctx.setStrokeColor(darkTile ? rgb(v.tile, 0.25) : rgb(0x000000, 0.10))
-  ctx.setLineWidth(3)
-  ctx.strokePath()
-  ctx.restoreGState()
-
-  return ctx.makeImage()!
+func savePng(_ img: CGImage, to path: String) {
+  let url = URL(fileURLWithPath: path)
+  try! NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])!.write(to: url)
 }
 
+let args = Array(CommandLine.arguments.dropFirst())
 if args.first == "--tray" {
-  let outPath = args.dropFirst().first ?? "TrayIcon.png"
-  let url = URL(fileURLWithPath: outPath)
-  try! NSBitmapImageRep(cgImage: renderTray()).representation(using: .png, properties: [:])!.write(
-    to: url
-  )
-  print("tray  \(outPath)")
+  let out = args.dropFirst().first ?? "resources/TrayIcon.png"
+  savePng(renderTray(), to: out)
+  print("Wrote menu-bar tray icon -> \(out)")
 } else if args.first == "--ios" {
-  let outPath = args.dropFirst().first ?? "AppIcon-iOS-1024.png"
-  let url = URL(fileURLWithPath: outPath)
-  let v = variants[0]
-  try! NSBitmapImageRep(cgImage: renderIos(v)).representation(using: .png, properties: [:])!.write(
-    to: url
-  )
-  print("ios   \(outPath)  \(v.note)")
+  let out = args.dropFirst().first ?? "clients/ios/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+  savePng(renderIos(variants[0]), to: out)
+  print("Wrote iOS full-bleed AppIcon -> \(out)")
 } else {
+  let outDir = args.first ?? "resources"
+  let wanted = Set(args.dropFirst())
+  try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
   for v in variants where wanted.isEmpty || wanted.contains(v.name) {
-    let url = URL(fileURLWithPath: outDir).appendingPathComponent("\(v.name).png")
-    try! NSBitmapImageRep(cgImage: render(v)).representation(using: .png, properties: [:])!.write(
-      to: url
-    )
+    let out = URL(fileURLWithPath: outDir).appendingPathComponent("\(v.name).png").path
+    savePng(renderMac(v), to: out)
     print("\(v.name)  \(v.note)")
   }
 }

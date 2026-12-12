@@ -15,8 +15,8 @@ APP_BUNDLE := clients/desktop/target/release/bundle/macos/Second Brain.app
 
 icon:
 	mkdir -p resources
-	swift scripts/icon-brain.swift resources 1-bengara-shironeri
-	mv resources/1-bengara-shironeri.png resources/AppIcon-1024.png
+	swift scripts/icon-brain.swift resources 1-kon-shironeri
+	mv resources/1-kon-shironeri.png resources/AppIcon-1024.png
 	swift scripts/icon-brain.swift --tray resources/TrayIcon.png
 	swift scripts/icon-brain.swift --ios clients/ios/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 	rm -rf resources/AppIcon.iconset

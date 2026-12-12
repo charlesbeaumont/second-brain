@@ -103,7 +103,7 @@ const isEditableTarget = (target: EventTarget | null): boolean => {
   )
 }
 
-const CairnMark = () => (
+const TwinMindMark = () => (
   <svg
     width="16"
     height="16"
@@ -112,15 +112,11 @@ const CairnMark = () => (
     style={{ flexShrink: 0 }}
   >
     <path
-      d="M34 34.5 C32 23.5 42 18.5 52 20.5 C61 22.5 63.5 31 59 38 C54 42 37 41.5 34 34.5 Z"
+      d="M45 14 A36 36 0 0 0 45 86 Q43.5 50 45 14 Z"
       fill="var(--sb-accent)"
     />
     <path
-      d="M32 54 C30 43.5 45 40.5 59.5 42 C72 43.5 78.5 48.5 75 57 C71.5 62 35.5 61.5 32 54 Z"
-      fill="var(--sb-accent)"
-    />
-    <path
-      d="M19.5 73 C19.5 62 35 60.5 51.5 61.5 C68 62.5 80 66.5 77.5 75.5 C75 82 20.5 81 19.5 73 Z"
+      d="M55 86 A36 36 0 0 0 55 14 Q56.5 50 55 86 Z"
       fill="var(--sb-accent)"
     />
   </svg>
@@ -585,7 +581,7 @@ export const McpBrainApp = () => {
     <div className={isFullscreen ? 'sb-root fullscreen' : 'sb-root inline'}>
       <header className="sb-header">
         <div className="sb-title-block">
-          <CairnMark />
+          <TwinMindMark />
           <span className="sb-title">{payload?.title ?? 'Second Brain'}</span>
           {payload?.subtitle && (
             <span className="sb-subtitle">{payload.subtitle}</span>

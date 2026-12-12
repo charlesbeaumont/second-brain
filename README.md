@@ -7,7 +7,7 @@
   </p>
   <p>
     <a href="https://github.com/charlesbeaumont/second-brain/releases">
-      <img src="https://img.shields.io/github/v/release/charlesbeaumont/second-brain?display_name=tag&style=flat-square&color=9A5034" alt="Latest Release" />
+      <img src="https://img.shields.io/github/v/release/charlesbeaumont/second-brain?display_name=tag&style=flat-square&color=0F2540" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-2B2623?style=flat-square" alt="macOS" />
     <img src="https://img.shields.io/badge/iOS-SwiftUI-2B2623?style=flat-square" alt="iOS" />
