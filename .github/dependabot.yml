@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /cloud/sync-worker
+    schedule:
+      interval: weekly
+    groups:
+      sync-worker:
+        patterns: ['*']
+
+  - package-ecosystem: cargo
+    directory: /clients/desktop
+    schedule:
+      interval: weekly
+    groups:
+      tauri-rust:
+        patterns: ['*']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

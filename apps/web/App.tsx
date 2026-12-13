@@ -173,6 +173,8 @@ export const BrainApp = () => {
   const [syncStatus, setSyncStatus] = useState<{
     enabled: boolean
     cloudUrl: string | null
+    hasEncryptionKey: boolean
+    hasOpenRouterKey: boolean
     lastPulledSeq: number
     totalOps: number
     files: number
@@ -233,6 +235,8 @@ export const BrainApp = () => {
         setSyncStatus({
           enabled: res.enabled,
           cloudUrl: res.cloudUrl,
+          hasEncryptionKey: res.hasEncryptionKey,
+          hasOpenRouterKey: res.hasOpenRouterKey,
           lastPulledSeq: res.lastPulledSeq,
           totalOps: res.totalOps,
           files: res.files.length,
@@ -274,6 +278,8 @@ export const BrainApp = () => {
         setSyncStatus({
           enabled: res.enabled,
           cloudUrl: res.cloudUrl,
+          hasEncryptionKey: res.hasEncryptionKey,
+          hasOpenRouterKey: res.hasOpenRouterKey,
           lastPulledSeq: res.lastPulledSeq,
           totalOps: res.totalOps,
           files: res.files.length,
@@ -1574,6 +1580,8 @@ export const BrainApp = () => {
                 setSyncStatus({
                   enabled: res.enabled,
                   cloudUrl: res.cloudUrl,
+                  hasEncryptionKey: res.hasEncryptionKey,
+                  hasOpenRouterKey: res.hasOpenRouterKey,
                   lastPulledSeq: res.lastPulledSeq,
                   totalOps: res.totalOps,
                   files: res.files.length,
@@ -1588,15 +1596,24 @@ export const BrainApp = () => {
                 setSyncing(false)
               })
           }}
-          onSaveCloudConfig={(url, token) => {
+          onSaveCloudConfig={(url, token, encryptionKey) => {
             setSyncing(true)
             setSyncError(null)
             void client
-              .call('sync-oplog', { action: 'config-save', url, token })
+              .call('sync-oplog', {
+                action: 'config-save',
+                url,
+                token,
+                ...(encryptionKey?.trim()
+                  ? { encryptionKey: encryptionKey.trim() }
+                  : {}),
+              })
               .then((res) =>
                 setSyncStatus({
                   enabled: res.enabled,
                   cloudUrl: res.cloudUrl,
+                  hasEncryptionKey: res.hasEncryptionKey,
+                  hasOpenRouterKey: res.hasOpenRouterKey,
                   lastPulledSeq: res.lastPulledSeq,
                   totalOps: res.totalOps,
                   files: res.files.length,
@@ -1616,6 +1633,48 @@ export const BrainApp = () => {
                 setSyncStatus({
                   enabled: res.enabled,
                   cloudUrl: res.cloudUrl,
+                  hasEncryptionKey: res.hasEncryptionKey,
+                  hasOpenRouterKey: res.hasOpenRouterKey,
+                  lastPulledSeq: res.lastPulledSeq,
+                  totalOps: res.totalOps,
+                  files: res.files.length,
+                  bytes: res.totalBytes,
+                }),
+              )
+              .catch((err) =>
+                setSyncError(err instanceof Error ? err.message : String(err)),
+              )
+          }}
+          onSaveOpenRouterKey={(apiKey) => {
+            setSyncError(null)
+            void client
+              .call('sync-oplog', { action: 'openrouter-save', apiKey })
+              .then((res) =>
+                setSyncStatus({
+                  enabled: res.enabled,
+                  cloudUrl: res.cloudUrl,
+                  hasEncryptionKey: res.hasEncryptionKey,
+                  hasOpenRouterKey: res.hasOpenRouterKey,
+                  lastPulledSeq: res.lastPulledSeq,
+                  totalOps: res.totalOps,
+                  files: res.files.length,
+                  bytes: res.totalBytes,
+                }),
+              )
+              .catch((err) =>
+                setSyncError(err instanceof Error ? err.message : String(err)),
+              )
+          }}
+          onClearOpenRouterKey={() => {
+            setSyncError(null)
+            void client
+              .call('sync-oplog', { action: 'openrouter-clear' })
+              .then((res) =>
+                setSyncStatus({
+                  enabled: res.enabled,
+                  cloudUrl: res.cloudUrl,
+                  hasEncryptionKey: res.hasEncryptionKey,
+                  hasOpenRouterKey: res.hasOpenRouterKey,
                   lastPulledSeq: res.lastPulledSeq,
                   totalOps: res.totalOps,
                   files: res.files.length,

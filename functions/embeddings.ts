@@ -1,14 +1,22 @@
 import type { BasedFunctionClient } from '@based'
+import { readKeychainSecret } from './keychain.js'
 
 export const EMBEDDING_MODEL = 'openai/text-embedding-3-small'
 export const EMBEDDING_DIMS = 1536
 const OPENROUTER_EMBEDDINGS_URL = 'https://openrouter.ai/api/v1/embeddings'
 const MAX_EMBED_CHARS = 8_000
+export const OPENROUTER_KEYCHAIN_ACCOUNT = 'openrouter-api-key'
 
 const getApiKey = async (based: BasedFunctionClient): Promise<string> => {
+  const fromKeychain = readKeychainSecret(OPENROUTER_KEYCHAIN_ACCOUNT)
+  if (fromKeychain) return fromKeychain
   const key = await based.query('based:secret', 'OPENROUTER_API_KEY').get()
   return typeof key === 'string' ? key.trim() : ''
 }
+
+export const hasOpenRouterApiKey = async (
+  based: BasedFunctionClient,
+): Promise<boolean> => (await getApiKey(based)).length > 0
 
 export const embedTexts = async (
   based: BasedFunctionClient,

@@ -13,11 +13,18 @@ import {
   serializeOp,
   type BrainOp,
 } from '../packages/core/oplog.js'
+import { decryptOpPayload, encryptOpPayload } from './crypto.js'
+import {
+  deleteKeychainSecret,
+  readKeychainSecret,
+  writeKeychainSecret,
+} from './keychain.js'
 import { readAllOplogFiles, shardFilename } from './oplog-io.js'
 
 export type CloudSyncConfig = {
   url: string
   token: string
+  encryptionKey?: string
 }
 
 type CloudSyncState = {
@@ -29,6 +36,7 @@ type CloudSyncState = {
 export type CloudSyncResult = {
   configured: boolean
   url: string | null
+  encrypted: boolean
   pulled: number
   pushed: number
   latestSeq: number
@@ -42,47 +50,71 @@ type RemoteOpRow = {
   payload: string
 }
 
+const KEYCHAIN_ACCOUNT = 'cloud-sync-config'
 const AUTH_FILE = 'cloud-auth.json'
 const STATE_FILE = 'cloud-state.json'
 const PUSH_BATCH_SIZE = 200
 
 const normalizeUrl = (raw: string): string => raw.trim().replace(/\/+$/, '')
 
-export const loadStoredCloudAuth = (
-  syncDir: string,
-): CloudSyncConfig | null => {
-  const path = join(syncDir, AUTH_FILE)
-  if (!existsSync(path)) return null
+const parseConfigJson = (raw: string): CloudSyncConfig | null => {
   try {
-    const parsed = JSON.parse(
-      readFileSync(path, 'utf8'),
-    ) as Partial<CloudSyncConfig>
+    const parsed = JSON.parse(raw) as Partial<CloudSyncConfig>
     const url = parsed.url ? normalizeUrl(parsed.url) : ''
     const token = parsed.token?.trim() ?? ''
+    const encryptionKey = parsed.encryptionKey?.trim() || undefined
     if (!url || !token) return null
-    return { url, token }
+    return { url, token, ...(encryptionKey ? { encryptionKey } : {}) }
   } catch {
     return null
   }
+}
+
+export const loadStoredCloudAuth = (
+  syncDir: string,
+): CloudSyncConfig | null => {
+  const fromKeychain = readKeychainSecret(KEYCHAIN_ACCOUNT)
+  if (fromKeychain) {
+    const parsed = parseConfigJson(fromKeychain)
+    if (parsed) return parsed
+  }
+
+  const path = join(syncDir, AUTH_FILE)
+  if (!existsSync(path)) return null
+  const legacy = parseConfigJson(readFileSync(path, 'utf8'))
+  if (!legacy) return null
+
+  // Migrate legacy plaintext cloud-auth.json into macOS Keychain when available
+  if (writeKeychainSecret(KEYCHAIN_ACCOUNT, JSON.stringify(legacy))) {
+    rmSync(path, { force: true })
+  }
+  return legacy
 }
 
 export const saveStoredCloudAuth = (
   syncDir: string,
   config: CloudSyncConfig,
 ): CloudSyncConfig => {
+  const encryptionKey = config.encryptionKey?.trim() || undefined
   const normalized: CloudSyncConfig = {
     url: normalizeUrl(config.url),
     token: config.token.trim(),
+    ...(encryptionKey ? { encryptionKey } : {}),
   }
-  mkdirSync(syncDir, { recursive: true })
-  writeFileSync(join(syncDir, AUTH_FILE), JSON.stringify(normalized, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600,
-  })
+  const serialized = JSON.stringify(normalized, null, 2)
+  const storedInKeychain = writeKeychainSecret(KEYCHAIN_ACCOUNT, serialized)
+  const legacyPath = join(syncDir, AUTH_FILE)
+  if (storedInKeychain) {
+    if (existsSync(legacyPath)) rmSync(legacyPath, { force: true })
+  } else {
+    mkdirSync(syncDir, { recursive: true })
+    writeFileSync(legacyPath, serialized, { encoding: 'utf8', mode: 0o600 })
+  }
   return normalized
 }
 
 export const clearStoredCloudAuth = (syncDir: string): void => {
+  deleteKeychainSecret(KEYCHAIN_ACCOUNT)
   const authPath = join(syncDir, AUTH_FILE)
   const statePath = join(syncDir, STATE_FILE)
   if (existsSync(authPath)) rmSync(authPath, { force: true })
@@ -160,6 +192,7 @@ export const syncWithCloud = async (opts: {
   const { syncDir, config } = opts
   const doFetch = opts.fetchImpl ?? fetch
   const baseUrl = normalizeUrl(config.url)
+  const encKey = config.encryptionKey?.trim() || undefined
   const headers: Record<string, string> = {
     Authorization: `Bearer ${config.token}`,
     'Content-Type': 'application/json',
@@ -202,8 +235,8 @@ export const syncWithCloud = async (opts: {
       if (localIdSet.has(row.id)) continue
       localIdSet.add(row.id)
 
-      // Validate payload parses cleanly under row.dev before persisting locally
-      const parsed = parseJsonlOps(row.payload, row.dev)
+      const plainPayload = decryptOpPayload(row.payload, encKey)
+      const parsed = parseJsonlOps(plainPayload, row.dev)
       if (parsed.length === 0) continue
       const shard = shardFilename(row.dev, row.ts)
       const list = byShard.get(shard) ?? []
@@ -223,7 +256,7 @@ export const syncWithCloud = async (opts: {
     hasMore = Boolean(page.hasMore)
   }
 
-  // 2. Push any local ops not yet confirmed by D1
+  // 2. Push any local ops not yet confirmed by D1 (AES-256-GCM encrypted when encKey is set)
   const toPush: BrainOp[] = []
   const seenPush = new Set<string>()
   for (const op of localOps) {
@@ -238,12 +271,15 @@ export const syncWithCloud = async (opts: {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        ops: chunk.map((op) => ({
-          id: op.id,
-          dev: op.dev,
-          ts: Math.round(op.ts),
-          payload: serializeOp(op),
-        })),
+        ops: chunk.map((op) => {
+          const serialized = serializeOp(op)
+          return {
+            id: op.id,
+            dev: op.dev,
+            ts: Math.round(op.ts),
+            payload: encKey ? encryptOpPayload(serialized, encKey) : serialized,
+          }
+        }),
       }),
     })
     if (!res.ok) {
@@ -268,6 +304,7 @@ export const syncWithCloud = async (opts: {
   return {
     configured: true,
     url: baseUrl,
+    encrypted: Boolean(encKey),
     pulled,
     pushed,
     latestSeq: state.lastPulledSeq,

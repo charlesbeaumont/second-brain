@@ -1,6 +1,7 @@
 type Env = {
   DB: D1Database
   BRAIN_TOKEN: string
+  BRAIN_TOKEN_PREVIOUS?: string
 }
 
 type OpRow = {
@@ -18,12 +19,19 @@ type PushOpInput = {
   payload: string
 }
 
+const MAX_POST_BYTES = 256 * 1024
+const MAX_BATCH_OPS = 500
+const MAX_PAYLOAD_CHARS = 64 * 1024
+
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
     },
   })
 
@@ -35,17 +43,24 @@ const sha256 = async (value: string): Promise<Uint8Array> => {
   return new Uint8Array(buf)
 }
 
+const constantTimeMatch = async (a: string, b: string): Promise<boolean> => {
+  const [da, db] = await Promise.all([sha256(a), sha256(b)])
+  let diff = 0
+  for (let i = 0; i < da.length; i++) diff |= da[i]! ^ db[i]!
+  return diff === 0
+}
+
 const isAuthorized = async (req: Request, env: Env): Promise<boolean> => {
-  const expected = env.BRAIN_TOKEN?.trim()
-  if (!expected) return false
+  const primary = env.BRAIN_TOKEN?.trim()
+  if (!primary) return false
   const header = req.headers.get('authorization') ?? ''
   if (!header.startsWith('Bearer ')) return false
   const given = header.slice(7).trim()
   if (!given) return false
-  const [a, b] = await Promise.all([sha256(given), sha256(expected)])
-  let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!
-  return diff === 0
+  if (await constantTimeMatch(given, primary)) return true
+  const previous = env.BRAIN_TOKEN_PREVIOUS?.trim()
+  if (previous && (await constantTimeMatch(given, previous))) return true
+  return false
 }
 
 const getLatestSeq = async (db: D1Database): Promise<number> => {
@@ -94,9 +109,19 @@ export default {
     }
 
     if (request.method === 'POST' && url.pathname === '/ops') {
+      const contentLength = Number(request.headers.get('content-length') ?? '0')
+      if (Number.isFinite(contentLength) && contentLength > MAX_POST_BYTES) {
+        return json({ error: 'Payload too large' }, 413)
+      }
+
+      const rawText = await request.text()
+      if (new TextEncoder().encode(rawText).byteLength > MAX_POST_BYTES) {
+        return json({ error: 'Payload too large' }, 413)
+      }
+
       let body: { ops?: PushOpInput[] }
       try {
-        body = (await request.json()) as { ops?: PushOpInput[] }
+        body = JSON.parse(rawText) as { ops?: PushOpInput[] }
       } catch {
         return json({ error: 'Invalid JSON body' }, 400)
       }
@@ -106,8 +131,8 @@ export default {
         const latestSeq = await getLatestSeq(env.DB)
         return json({ latestSeq, inserted: 0 })
       }
-      if (incoming.length > 500) {
-        return json({ error: 'Max 500 ops per batch' }, 400)
+      if (incoming.length > MAX_BATCH_OPS) {
+        return json({ error: `Max ${MAX_BATCH_OPS} ops per batch` }, 400)
       }
 
       const stmt = env.DB.prepare(
@@ -122,7 +147,10 @@ export default {
           typeof op.ts !== 'number' ||
           typeof op.payload !== 'string' ||
           !op.id ||
-          !op.payload
+          op.id.length > 128 ||
+          op.dev.length > 128 ||
+          !op.payload ||
+          op.payload.length > MAX_PAYLOAD_CHARS
         ) {
           return json({ error: 'Invalid op entry' }, 400)
         }

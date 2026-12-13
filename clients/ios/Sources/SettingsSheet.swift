@@ -7,6 +7,7 @@ struct SettingsSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var urlInput = ""
   @State private var tokenInput = ""
+  @State private var encKeyInput = ""
 
   var body: some View {
     NavigationStack {
@@ -28,7 +29,10 @@ struct SettingsSheet: View {
                   .font(.system(size: 14, weight: .medium))
                   .lineLimit(1)
                 if let last = model.lastSyncedAt {
-                  Text("Synced \(last.formatted(date: .abbreviated, time: .shortened))")
+                  Text(
+                    (cfg.encryptionKey?.isEmpty == false ? "Encrypted · " : "") +
+                      "Synced \(last.formatted(date: .abbreviated, time: .shortened))"
+                  )
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -65,11 +69,15 @@ struct SettingsSheet: View {
             SecureField("Secret token", text: $tokenInput)
               .textInputAutocapitalization(.never)
               .autocorrectionDisabled()
+            SecureField("Encryption key (optional)", text: $encKeyInput)
+              .textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
 
             Button {
               Task {
-                await model.connectCloud(url: urlInput, token: tokenInput)
+                await model.connectCloud(url: urlInput, token: tokenInput, encryptionKey: encKeyInput)
                 tokenInput = ""
+                encKeyInput = ""
               }
             } label: {
               HStack {

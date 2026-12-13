@@ -12,6 +12,12 @@ import {
   syncWithCloud,
   verifyCloudConnection,
 } from '../../functions/cloud-sync.js'
+import {
+  decryptOpPayload,
+  E2EE_PREFIX,
+  encryptOpPayload,
+  generateEncryptionKey,
+} from '../../functions/crypto.js'
 import { getDeviceId, shardFilename } from '../../functions/oplog-io.js'
 import {
   deviceIdFromFilename,
@@ -414,6 +420,70 @@ export default (async (based, t) => {
       const legacyLine = JSON.stringify(sample[1])
       const parsedMixed = parseJsonlOps(`${legacyLine}\n${v2Text}`, devFromFile)
       t.deepEqual(reduceOps(parsedMixed), reduceOps(sample))
+    },
+  )
+
+  await t.test(
+    'client-side AES-256-GCM E2EE encrypts payloads before D1 push and decrypts on pull',
+    async () => {
+      const key = generateEncryptionKey()
+      const plain = JSON.stringify({
+        o: 'sc',
+        t: 1700000000000,
+        u: 'abc',
+        b: 'Secret note',
+      })
+      const encrypted = encryptOpPayload(plain, key)
+      t.ok(encrypted.startsWith(E2EE_PREFIX))
+      t.ok(!encrypted.includes('Secret note'))
+      t.equal(decryptOpPayload(encrypted, key), plain)
+      t.equal(decryptOpPayload(plain, key), plain) // Legacy plaintext pass-through
+
+      // End-to-end encrypted push + pull via mock D1
+      const dirA = mkdtempSync(join(tmpdir(), 'sb-e2ee-a-'))
+      const dirB = mkdtempSync(join(tmpdir(), 'sb-e2ee-b-'))
+      const prevSyncDir = process.env.SECOND_BRAIN_SYNC_DIR
+      const prevDev = process.env.SECOND_BRAIN_DEVICE_ID
+      process.env.SECOND_BRAIN_SYNC_DIR = dirA
+      process.env.SECOND_BRAIN_DEVICE_ID = 'mac-e2ee-a'
+      try {
+        await based.call('capture-snippet', {
+          body: 'Top-secret encrypted thought',
+          kind: 'thought',
+        })
+        const mockD1 = makeMockCloudflareD1Fetch('e2ee-tok')
+        const cfg = {
+          url: 'https://sync.example.workers.dev',
+          token: 'e2ee-tok',
+          encryptionKey: key,
+        }
+        const pushed = await syncWithCloud({
+          syncDir: dirA,
+          config: cfg,
+          fetchImpl: mockD1.fetchImpl,
+        })
+        t.equal(pushed.encrypted, true)
+        t.ok(pushed.pushed >= 1)
+        t.ok(mockD1.rows.every((r) => r.payload.startsWith(E2EE_PREFIX)))
+        t.ok(mockD1.rows.every((r) => !r.payload.includes('Top-secret')))
+
+        const pulled = await syncWithCloud({
+          syncDir: dirB,
+          config: cfg,
+          fetchImpl: mockD1.fetchImpl,
+        })
+        t.equal(pulled.pulled, pushed.pushed)
+        const filesB = readdirSync(join(dirB, 'events'))
+        const contentB = readFileSync(join(dirB, 'events', filesB[0]!), 'utf8')
+        t.ok(contentB.includes('Top-secret encrypted thought'))
+      } finally {
+        if (prevSyncDir === undefined) delete process.env.SECOND_BRAIN_SYNC_DIR
+        else process.env.SECOND_BRAIN_SYNC_DIR = prevSyncDir
+        if (prevDev === undefined) delete process.env.SECOND_BRAIN_DEVICE_ID
+        else process.env.SECOND_BRAIN_DEVICE_ID = prevDev
+        rmSync(dirA, { recursive: true, force: true })
+        rmSync(dirB, { recursive: true, force: true })
+      }
     },
   )
 }) satisfies BasedTestFunction

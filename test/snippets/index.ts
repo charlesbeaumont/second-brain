@@ -278,6 +278,12 @@ export default (async (based, t) => {
         (rows) => rows.some((r) => r.id === created.id),
       )
       t.ok(hits.some((r) => r.id === created.id))
+
+      // External browser Origin must be rejected by authorize (CSRF / DNS-rebinding lock)
+      const evilRes = await fetch(`${baseUrl}/destinations`, {
+        headers: { Origin: 'https://evil.example' },
+      })
+      t.equal(evilRes.status, 403)
     },
   )
 

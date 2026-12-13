@@ -4,6 +4,7 @@ import Security
 struct CloudSyncConfig: Codable, Sendable {
   var url: String
   var token: String
+  var encryptionKey: String?
 }
 
 enum KeychainStore {

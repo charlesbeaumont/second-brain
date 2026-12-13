@@ -43,6 +43,8 @@ export type ManagePopoverProps = {
   syncStatus: {
     enabled: boolean
     cloudUrl: string | null
+    hasEncryptionKey: boolean
+    hasOpenRouterKey: boolean
     lastPulledSeq: number
     totalOps: number
     files: number
@@ -52,8 +54,14 @@ export type ManagePopoverProps = {
   syncError: string | null
   onSyncNow: () => void
   onFullRepair: () => void
-  onSaveCloudConfig: (url: string, token: string) => void
+  onSaveCloudConfig: (
+    url: string,
+    token: string,
+    encryptionKey?: string,
+  ) => void
   onClearCloudConfig: () => void
+  onSaveOpenRouterKey: (apiKey: string) => void
+  onClearOpenRouterKey: () => void
   onUpsertEntity: (payload: {
     type: EntityType
     id?: number
@@ -95,6 +103,8 @@ export const ManagePopover = ({
   onFullRepair,
   onSaveCloudConfig,
   onClearCloudConfig,
+  onSaveOpenRouterKey,
+  onClearOpenRouterKey,
   onUpsertEntity,
   onDeleteEntity,
   onFilterTag,
@@ -120,6 +130,8 @@ export const ManagePopover = ({
   const [copied, setCopied] = useState(false)
   const [cloudUrlInput, setCloudUrlInput] = useState('')
   const [cloudTokenInput, setCloudTokenInput] = useState('')
+  const [cloudEncKeyInput, setCloudEncKeyInput] = useState('')
+  const [openRouterInput, setOpenRouterInput] = useState('')
 
   const peopleCount = allEntities.filter((e) => e.type === 'person').length
   const projectsCount = allEntities.filter((e) => e.type === 'project').length
@@ -346,7 +358,7 @@ export const ManagePopover = ({
                     >
                       {syncStatus?.enabled
                         ? syncStatus.cloudUrl
-                          ? syncStatus.cloudUrl
+                          ? `${syncStatus.cloudUrl}${syncStatus.hasEncryptionKey ? ' · Encrypted' : ''}`
                           : 'Not connected'
                         : 'Inactive in dev'}
                     </div>
@@ -416,17 +428,40 @@ export const ManagePopover = ({
                         type="password"
                         value={cloudTokenInput}
                         onChange={(e) => setCloudTokenInput(e.target.value)}
+                        placeholder="Secret token"
+                        style={{
+                          flex: 1,
+                          padding: '6px 10px',
+                          borderRadius: 7,
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface)',
+                          color: 'var(--fg)',
+                          fontSize: 12,
+                          outline: 'none',
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        type="password"
+                        value={cloudEncKeyInput}
+                        onChange={(e) => setCloudEncKeyInput(e.target.value)}
                         onKeyDown={(e) => {
                           if (
                             e.key === 'Enter' &&
                             cloudUrlInput.trim() &&
                             cloudTokenInput.trim()
                           ) {
-                            onSaveCloudConfig(cloudUrlInput, cloudTokenInput)
+                            onSaveCloudConfig(
+                              cloudUrlInput,
+                              cloudTokenInput,
+                              cloudEncKeyInput,
+                            )
                             setCloudTokenInput('')
+                            setCloudEncKeyInput('')
                           }
                         }}
-                        placeholder="Secret token"
+                        placeholder="Encryption key (optional)"
                         style={{
                           flex: 1,
                           padding: '6px 10px',
@@ -446,8 +481,13 @@ export const ManagePopover = ({
                           !cloudTokenInput.trim()
                         }
                         onClick={() => {
-                          onSaveCloudConfig(cloudUrlInput, cloudTokenInput)
+                          onSaveCloudConfig(
+                            cloudUrlInput,
+                            cloudTokenInput,
+                            cloudEncKeyInput,
+                          )
                           setCloudTokenInput('')
+                          setCloudEncKeyInput('')
                         }}
                         style={{
                           ...smallBtnStyle,
@@ -483,48 +523,121 @@ export const ManagePopover = ({
                   background: 'var(--bg)',
                   border: '1px solid var(--border)',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
+                  flexDirection: 'column',
                   gap: 10,
-                  flexWrap: 'wrap',
                 }}
               >
-                <div>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 600,
-                      color: 'var(--fg)',
-                    }}
-                  >
-                    Semantic Search Index
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--fg-secondary)',
-                      marginTop: 2,
-                    }}
-                  >
-                    {embeddedCount} / {totalSnippets} snippets embedded locally
-                  </div>
-                </div>
-                <styled.button
-                  type="button"
-                  disabled={backfilling || embeddedCount >= totalSnippets}
-                  onClick={onBackfillEmbeddings}
+                <div
                   style={{
-                    ...smallBtnStyle,
-                    opacity:
-                      backfilling || embeddedCount >= totalSnippets ? 0.55 : 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
                   }}
                 >
-                  {backfilling
-                    ? 'Embedding...'
-                    : embeddedCount >= totalSnippets
-                      ? 'Up to date'
-                      : `Embed ${totalSnippets - embeddedCount} missing`}
-                </styled.button>
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: 'var(--fg)',
+                      }}
+                    >
+                      Semantic Search Index
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--fg-secondary)',
+                        marginTop: 2,
+                      }}
+                    >
+                      {embeddedCount} / {totalSnippets} embedded
+                      {syncStatus?.hasOpenRouterKey ? ' · Key saved' : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    <styled.button
+                      type="button"
+                      disabled={
+                        backfilling ||
+                        embeddedCount >= totalSnippets ||
+                        !syncStatus?.hasOpenRouterKey
+                      }
+                      onClick={onBackfillEmbeddings}
+                      style={{
+                        ...smallBtnStyle,
+                        opacity:
+                          backfilling ||
+                          embeddedCount >= totalSnippets ||
+                          !syncStatus?.hasOpenRouterKey
+                            ? 0.55
+                            : 1,
+                      }}
+                    >
+                      {backfilling
+                        ? 'Embedding...'
+                        : embeddedCount >= totalSnippets
+                          ? 'Up to date'
+                          : `Embed ${totalSnippets - embeddedCount} missing`}
+                    </styled.button>
+                    {syncStatus?.hasOpenRouterKey && (
+                      <styled.button
+                        type="button"
+                        onClick={onClearOpenRouterKey}
+                        style={smallBtnStyle}
+                      >
+                        Remove key
+                      </styled.button>
+                    )}
+                  </div>
+                </div>
+
+                {!syncStatus?.hasOpenRouterKey && (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      type="password"
+                      value={openRouterInput}
+                      onChange={(e) => setOpenRouterInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && openRouterInput.trim()) {
+                          onSaveOpenRouterKey(openRouterInput)
+                          setOpenRouterInput('')
+                        }
+                      }}
+                      placeholder="OpenRouter API key"
+                      style={{
+                        flex: 1,
+                        padding: '6px 10px',
+                        borderRadius: 7,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                        color: 'var(--fg)',
+                        fontSize: 12,
+                        outline: 'none',
+                      }}
+                    />
+                    <styled.button
+                      type="button"
+                      disabled={!openRouterInput.trim()}
+                      onClick={() => {
+                        onSaveOpenRouterKey(openRouterInput)
+                        setOpenRouterInput('')
+                      }}
+                      style={{
+                        ...smallBtnStyle,
+                        background: 'var(--accent)',
+                        border: 'none',
+                        color: 'var(--accent-fg)',
+                        fontWeight: 600,
+                        opacity: openRouterInput.trim() ? 1 : 0.55,
+                      }}
+                    >
+                      Save
+                    </styled.button>
+                  </div>
+                )}
               </div>
             </div>
           )}

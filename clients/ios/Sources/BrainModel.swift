@@ -158,12 +158,12 @@ final class BrainModel {
     }
   }
 
-  func connectCloud(url: String, token: String) async {
+  func connectCloud(url: String, token: String, encryptionKey: String? = nil) async {
     guard !isSyncing else { return }
     isSyncing = true
     lastError = nil
     do {
-      _ = try await store.verifyAndSave(url: url, token: token)
+      _ = try await store.verifyAndSave(url: url, token: token, encryptionKey: encryptionKey)
       isSyncing = false
       await syncNow(fullPull: true)
     } catch {

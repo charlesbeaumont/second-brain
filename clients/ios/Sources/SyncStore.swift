@@ -81,9 +81,11 @@ final class SyncStore: @unchecked Sendable {
     return trimmed
   }
 
-  func verifyAndSave(url rawUrl: String, token rawToken: String) async throws -> Int {
+  func verifyAndSave(url rawUrl: String, token rawToken: String, encryptionKey rawKey: String? = nil) async throws -> Int {
     let url = normalizeUrl(rawUrl)
     let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    let encKey = rawKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanEncKey = (encKey?.isEmpty == false) ? encKey : nil
     guard !url.isEmpty, !token.isEmpty, let healthUrl = URL(string: "\(url)/health") else {
       throw NSError(domain: "CloudSync", code: 1, userInfo: [NSLocalizedDescriptionKey: "Enter a valid Sync URL and Secret Token"])
     }
@@ -103,7 +105,7 @@ final class SyncStore: @unchecked Sendable {
       throw NSError(domain: "CloudSync", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unexpected health check response"])
     }
 
-    try KeychainStore.saveConfig(CloudSyncConfig(url: url, token: token))
+    try KeychainStore.saveConfig(CloudSyncConfig(url: url, token: token, encryptionKey: cleanEncKey))
     try? FileManager.default.removeItem(at: stateFileUrl)
     return decoded.latestSeq ?? 0
   }
@@ -242,7 +244,8 @@ final class SyncStore: @unchecked Sendable {
         if row.seq > since { since = row.seq }
         if !localIds.insert(row.id).inserted { continue }
 
-        let parsed = parseJsonlOps(row.payload, defaultDev: row.dev)
+        let plainPayload = try OpCrypto.decrypt(row.payload, secret: config.encryptionKey)
+        let parsed = parseJsonlOps(plainPayload, defaultDev: row.dev)
         guard let op = parsed.first, let line = serializeOp(op) else { continue }
         let shard = shardFilename(dev: row.dev, for: Date(timeIntervalSince1970: row.ts / 1000))
         byShard[shard, default: []].append(line)
@@ -271,8 +274,10 @@ final class SyncStore: @unchecked Sendable {
       while offset < toPush.count {
         let end = min(offset + Self.pushBatchSize, toPush.count)
         let chunk = Array(toPush[offset..<end])
-        let encodedOps: [PushOpPayload] = chunk.compactMap { op in
-          guard let payload = serializeOp(op) else { return nil }
+        let encKey = config.encryptionKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let encodedOps: [PushOpPayload] = try chunk.compactMap { op in
+          guard let raw = serializeOp(op) else { return nil }
+          let payload = (encKey?.isEmpty == false) ? try OpCrypto.encrypt(raw, secret: encKey!) : raw
           return PushOpPayload(id: op.id, dev: op.dev, ts: Int64(op.ts.rounded()), payload: payload)
         }
 

@@ -1,0 +1,49 @@
+name: Security & Integrity CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret & PII Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  adr-and-worker:
+    name: ADRs & Cloudflare Sync Worker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.11.1'
+      - name: Validate ADRs
+        run: node scripts/check-adrs.mjs
+      - name: Typecheck & audit cloud/sync-worker
+        working-directory: cloud/sync-worker
+        run: |
+          pnpm install --frozen-lockfile
+          npx tsc --noEmit
+          pnpm audit --audit-level=high
+
+  rust-audit:
+    name: Rust Dependency Audit (Desktop)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          cargo-lock-path: clients/desktop/Cargo.lock
