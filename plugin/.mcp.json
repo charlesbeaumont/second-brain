@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "second-brain": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/second-brain-mcp",
+      "env": {
+        "SECOND_BRAIN_URL": "ws://127.0.0.1:1234"
+      }
+    }
+  }
+}

@@ -10,7 +10,7 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0002](./0002-flat-stream-multi-label-and-stateful-threads.md)      | One flat stream of verbatim, unbounded snippets with 4 entity types and stateful threads only                        | Superseded by ADR-0007 | 2026-12-02 | Data Model        |
 | [ADR-0003](./0003-tauri-v2-and-local-warm-sidecar.md)                   | Tauri v2 Rust desktop shell with a single warm local Based sidecar and no local auth                                 | Accepted               | 2026-12-02 | Runtime & Desktop |
 | [ADR-0004](./0004-minimal-clustered-list-ui-and-chip-reorg.md)          | Minimal clustered list UI, `1`–`6` cluster shortcuts, separate Find, and clickable chip move popovers                | Superseded by ADR-0009 | 2026-12-02 | UI & UX           |
-| [ADR-0005](./0005-local-mcp-server-with-mcp-apps-ui.md)                 | Local MCP server with MCP Apps UI, 5 intent-level tools, and strict human-curated boundaries                         | Accepted               | 2026-12-02 | MCP & Agents      |
+| [ADR-0005](./0005-local-mcp-server-with-mcp-apps-ui.md)                 | Local MCP server with MCP Apps UI, 5 intent-level tools, and strict human-curated boundaries                         | Superseded by ADR-0016 | 2026-12-02 | MCP & Agents      |
 | [ADR-0006](./0006-capture-launcher-integration-contract.md)             | Local HTTP endpoints and `requestId` idempotency for Capture Launcher integration                                    | Accepted               | 2026-12-02 | Integration       |
 | [ADR-0007](./0007-three-entity-taxonomy-and-radar-threads.md)           | Simplify to three entity types (`person`, `project`, `topic`) and non-task radar threads                             | Accepted               | 2026-12-02 | Data Model        |
 | [ADR-0008](./0008-manage-popover-and-json-themes.md)                    | Lightweight Manage popover (`m`) and JSON-configurable soft themes                                                   | Accepted               | 2026-12-02 | UI & UX           |
@@ -21,6 +21,7 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0013](./0013-github-repo-sharded-oplog-sync.md)                    | Private GitHub repo transport with unique device IDs, monthly sharding, and 20s debounced push                       | Superseded by ADR-0014 | 2026-12-06 | Architecture      |
 | [ADR-0014](./0014-cloudflare-worker-d1-oplog-sync.md)                   | Personal Cloudflare Worker + D1 monotonic op-log sync relay (`GET /ops?since=seq`, `POST /ops`, Bearer secret)       | Accepted               | 2026-12-10 | Architecture      |
 | [ADR-0015](./0015-minimal-ui-copy.md)                                   | Minimal UI copy — no explanatory prose, technical parentheticals, or internal sync telemetry in UI chrome            | Accepted               | 2026-12-11 | UI & UX           |
+| [ADR-0016](./0016-batch-capture-mcp-and-agent-plugin.md)              | Batch capture over MCP, no silent entity creation, `update_snippets`, and the agent plugin in `plugin/`              | Accepted               | 2026-12-13 | MCP & Agents      |
 
 ## How we track ADRs
 
