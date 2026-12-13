@@ -167,10 +167,16 @@ export const McpBrainApp = () => {
       instance.ontoolresult = (result) => {
         const next = extractPayload(result)
         if (next) {
+          const toPlace =
+            next.view === 'assign'
+              ? (next.snippets.find((s) => s.unassigned) ?? next.snippets[0])
+              : undefined
           setPayload(next)
           setFilterText('')
-          setSelectedId(null)
-          setOverlay(null)
+          setSelectedId(toPlace?.id ?? null)
+          setOverlayQuery('')
+          setOverlayIndex(0)
+          setOverlay(toPlace ? { kind: 'assign', snippetId: toPlace.id } : null)
           setStatusMsg(null)
           pushLog(
             'host→app',
@@ -424,7 +430,10 @@ export const McpBrainApp = () => {
     if (topics.length > 0) item.topics = topics
 
     try {
-      const next = await runServerTool('capture_snippets', { items: [item] })
+      const next = await runServerTool('capture_snippets', {
+        items: [item],
+        createMissing: true,
+      })
       setOverlay(null)
       setCaptureBody('')
       if (next && payload) {

@@ -5,6 +5,7 @@ export const EMBEDDING_MODEL = 'openai/text-embedding-3-small'
 export const EMBEDDING_DIMS = 1536
 const OPENROUTER_EMBEDDINGS_URL = 'https://openrouter.ai/api/v1/embeddings'
 const MAX_EMBED_CHARS = 8_000
+const EMBED_BATCH_SIZE = 100
 export const OPENROUTER_KEYCHAIN_ACCOUNT = 'openrouter-api-key'
 
 const getApiKey = async (based: BasedFunctionClient): Promise<string> => {
@@ -66,22 +67,31 @@ export const embedTexts = async (
   })
 }
 
-export const embedSnippetInBackground = (
+export const embedSnippetsInBackground = (
   based: BasedFunctionClient,
-  id: number,
-  body: string,
+  snippets: Array<{ id: number; body: string }>,
 ): void => {
-  void embedTexts(based, [body])
-    .then(async (vectors) => {
-      const vec = vectors?.[0]
-      if (!vec) return
-      based.db.update('snippet', id, { embedding: vec, hasEmbedding: true })
-      await based.db.drain()
-    })
-    .catch((err) => {
-      console.warn(
-        'background embedding skipped:',
-        err instanceof Error ? err.message : err,
-      )
-    })
+  for (let start = 0; start < snippets.length; start += EMBED_BATCH_SIZE) {
+    const chunk = snippets.slice(start, start + EMBED_BATCH_SIZE)
+    void embedTexts(
+      based,
+      chunk.map((s) => s.body),
+    )
+      .then(async (vectors) => {
+        if (!vectors) return
+        for (let i = 0; i < chunk.length; i++) {
+          based.db.update('snippet', chunk[i]!.id, {
+            embedding: vectors[i]!,
+            hasEmbedding: true,
+          })
+        }
+        await based.db.drain()
+      })
+      .catch((err) => {
+        console.warn(
+          'background embedding skipped:',
+          err instanceof Error ? err.message : err,
+        )
+      })
+  }
 }
