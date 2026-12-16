@@ -287,12 +287,6 @@ export const SnippetRow = ({
     }
   }
 
-  const hasMetaChips =
-    typeof semanticScore === 'number' ||
-    snippet.kind === 'decision' ||
-    isThread ||
-    visibleTags.length > 0
-
   return (
     <div
       data-snippet-id={snippet.id}
@@ -301,8 +295,9 @@ export const SnippetRow = ({
       style={{
         position: 'relative',
         display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: 16,
         padding: '9px 10px',
         margin: '0px',
         borderRadius: 8,
@@ -316,6 +311,7 @@ export const SnippetRow = ({
           display: 'flex',
           alignItems: 'flex-start',
           gap: 10,
+          flex: 1,
           minWidth: 0,
         }}
       >
@@ -433,6 +429,88 @@ export const SnippetRow = ({
             {renderMarkdownBody(snippet.body, findQuery)}
           </div>
         )}
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          flexWrap: 'wrap',
+          gap: 5,
+          flexShrink: 0,
+          maxWidth: '45%',
+        }}
+      >
+        {typeof semanticScore === 'number' && (
+          <span
+            style={{
+              padding: '2px 7px',
+              borderRadius: 999,
+              background: 'var(--accent-bg)',
+              color: 'var(--accent)',
+              fontSize: 11,
+              fontWeight: 500,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {Math.round(semanticScore * 100)}% match
+          </span>
+        )}
+
+        {snippet.kind === 'decision' && (
+          <ChipButton
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenMetaPopover()
+            }}
+            style={{
+              background: 'var(--chip-decision-bg)',
+              color: 'var(--chip-decision-fg)',
+            }}
+          >
+            decision
+          </ChipButton>
+        )}
+
+        {isThread && (
+          <ChipButton
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenMetaPopover()
+            }}
+            style={{
+              background: isResolved
+                ? 'var(--chip-inbox-bg)'
+                : 'var(--chip-thread-bg)',
+              color: isResolved
+                ? 'var(--chip-inbox-fg)'
+                : 'var(--chip-thread-fg)',
+            }}
+          >
+            {isResolved ? 'resolved' : 'thread'}
+          </ChipButton>
+        )}
+
+        {visibleTags.map((tag) => {
+          const tone = chipTone(tag.type)
+          return (
+            <ChipButton
+              key={`${tag.type}:${tag.id}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                if (e.altKey) onFilterTag(tag)
+                else onOpenChipPopover(tag)
+              }}
+              style={{ background: tone.bg, color: tone.fg }}
+            >
+              {tag.name}
+            </ChipButton>
+          )
+        })}
 
         {snippet.createdAt ? (
           <span
@@ -440,100 +518,16 @@ export const SnippetRow = ({
             title={new Date(snippet.createdAt).toLocaleString()}
             style={{
               fontSize: 11,
-              lineHeight: '21px',
               color: 'var(--fg-dim)',
               fontVariantNumeric: 'tabular-nums',
               whiteSpace: 'nowrap',
-              flexShrink: 0,
-              paddingLeft: 8,
+              marginLeft: 4,
             }}
           >
             {formatShortDate(snippet.createdAt)}
           </span>
         ) : null}
       </div>
-
-      {hasMetaChips && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 5,
-            paddingLeft: 26,
-          }}
-        >
-          {typeof semanticScore === 'number' && (
-            <span
-              style={{
-                padding: '2px 7px',
-                borderRadius: 999,
-                background: 'var(--accent-bg)',
-                color: 'var(--accent)',
-                fontSize: 11,
-                fontWeight: 500,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {Math.round(semanticScore * 100)}% match
-            </span>
-          )}
-
-          {snippet.kind === 'decision' && (
-            <ChipButton
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onOpenMetaPopover()
-              }}
-              style={{
-                background: 'var(--chip-decision-bg)',
-                color: 'var(--chip-decision-fg)',
-              }}
-            >
-              decision
-            </ChipButton>
-          )}
-
-          {isThread && (
-            <ChipButton
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onOpenMetaPopover()
-              }}
-              style={{
-                background: isResolved
-                  ? 'var(--chip-inbox-bg)'
-                  : 'var(--chip-thread-bg)',
-                color: isResolved
-                  ? 'var(--chip-inbox-fg)'
-                  : 'var(--chip-thread-fg)',
-              }}
-            >
-              {isResolved ? 'resolved' : 'thread'}
-            </ChipButton>
-          )}
-
-          {visibleTags.map((tag) => {
-            const tone = chipTone(tag.type)
-            return (
-              <ChipButton
-                key={`${tag.type}:${tag.id}`}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (e.altKey) onFilterTag(tag)
-                  else onOpenChipPopover(tag)
-                }}
-                style={{ background: tone.bg, color: tone.fg }}
-              >
-                {tag.name}
-              </ChipButton>
-            )
-          })}
-        </div>
-      )}
 
       {chipPopoverOpen && (
         <ChipPopover

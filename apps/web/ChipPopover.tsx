@@ -139,11 +139,15 @@ export const ChipPopover = ({
     if (!list) return
     const el = list.querySelector(`[data-chip-option-index="${nextIdx}"]`)
     if (!(el instanceof HTMLElement)) return
-    const top = el.offsetTop
-    const bottom = top + el.offsetHeight
-    if (top < list.scrollTop) list.scrollTop = top
-    else if (bottom > list.scrollTop + list.clientHeight) {
-      list.scrollTop = bottom - list.clientHeight
+    const listRect = list.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    if (elRect.top < listRect.top) {
+      list.scrollTop = Math.max(
+        0,
+        list.scrollTop + (elRect.top - listRect.top) - 4,
+      )
+    } else if (elRect.bottom > listRect.bottom) {
+      list.scrollTop += elRect.bottom - listRect.bottom + 4
     }
   }
 
@@ -266,7 +270,12 @@ export const ChipPopover = ({
 
       <div
         ref={listRef}
-        style={{ maxHeight: 260, overflowY: 'auto', padding: '4px 0px' }}
+        style={{
+          position: 'relative',
+          maxHeight: 260,
+          overflowY: 'auto',
+          padding: '4px 0px',
+        }}
       >
         {visible.map((entity, idx) => {
           const tone = chipTone(entity.type)

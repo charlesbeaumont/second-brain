@@ -205,6 +205,7 @@ export const BrainApp = () => {
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
   const keyboardNavRef = useRef(false)
   const optimisticSeqRef = useRef<Record<number, number>>({})
+  const settledSeqRef = useRef<Record<number, number>>({})
   const lastFocusSyncRef = useRef(0)
   const syncingRef = useRef(false)
 
@@ -327,6 +328,27 @@ export const BrainApp = () => {
     observer.observe(el)
     return () => observer.disconnect()
   }, [selectedEntity, pinnedTags.length])
+
+  // Clear settled optimistic patches ONLY after Based's live query delivers fresh data
+  // (prevents select -> deselect -> select flicker between RPC resolve and WS push).
+  useEffect(() => {
+    if (!data?.snippets) return
+    setOptimistic((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const idStr of Object.keys(prev)) {
+        const id = Number(idStr)
+        if (
+          settledSeqRef.current[id] !== undefined &&
+          settledSeqRef.current[id] === optimisticSeqRef.current[id]
+        ) {
+          delete next[id]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [data?.snippets])
 
   const serverSnippets: SnippetView[] = (data?.snippets ?? []).map((s) => ({
     id: s.id,
@@ -577,14 +599,16 @@ export const BrainApp = () => {
   const focusRowByKeyboard = (nextId: number) => {
     keyboardNavRef.current = true
     setFocusedId(nextId)
-    requestAnimationFrame(() => {
+    const scrollToEl = () => {
       const el = document.querySelector(`[data-snippet-id="${nextId}"]`)
       if (el instanceof HTMLElement) {
         const headerBottom =
           headerRef.current?.getBoundingClientRect().bottom ?? headerHeight
-        scrollElementIntoSafeViewport(el, headerBottom + 48, 60)
+        scrollElementIntoSafeViewport(el, headerBottom + 56, 60)
       }
-    })
+    }
+    scrollToEl()
+    requestAnimationFrame(scrollToEl)
   }
 
   const handleRowPointerMove = (snippetId: number, x: number, y: number) => {
@@ -618,8 +642,14 @@ export const BrainApp = () => {
     }))
     void client
       .call('update-snippet', callPayload as never)
-      .catch((err) => console.warn('update-snippet failed', err))
-      .finally(() => clearOptimistic(snippet.id, seq))
+      .then(() => {
+        settledSeqRef.current[snippet.id] = seq
+        setTimeout(() => clearOptimistic(snippet.id, seq), 2500)
+      })
+      .catch((err) => {
+        console.warn('update-snippet failed', err)
+        clearOptimistic(snippet.id, seq)
+      })
   }
 
   const toggleThread = (snippet: SnippetView) => {
