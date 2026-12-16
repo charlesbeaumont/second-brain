@@ -46,6 +46,37 @@ export const ChipPopover = ({
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
+  // Freeze initial empty-query ordering on mount so toggling checkboxes never
+  // jumps or re-sorts the list while the popover is open.
+  const [initialOrderKeys] = useState<string[]>(() => {
+    const attached = new Set(currentTags.map((t) => `${t.type}:${t.id}`))
+    const mru = (e: EntitySummary) => mruTags[`${e.type}:${e.id}`] ?? 0
+    if (sourceTag === null) {
+      return [...allEntities]
+        .sort((a, b) => {
+          const aChecked = attached.has(`${a.type}:${a.id}`) ? 1 : 0
+          const bChecked = attached.has(`${b.type}:${b.id}`) ? 1 : 0
+          if (aChecked !== bChecked) return bChecked - aChecked
+          const mruDiff = mru(b) - mru(a)
+          if (mruDiff !== 0) return mruDiff
+          return b.count - a.count || a.name.localeCompare(b.name)
+        })
+        .map((e) => `${e.type}:${e.id}`)
+    }
+    return [...allEntities]
+      .filter((e) => !(e.type === sourceTag.type && e.id === sourceTag.id))
+      .sort((a, b) => {
+        const mruDiff = mru(b) - mru(a)
+        if (mruDiff !== 0) return mruDiff
+        const sameTypeDiff =
+          (a.type === sourceTag.type ? 0 : 1) -
+          (b.type === sourceTag.type ? 0 : 1)
+        if (sameTypeDiff !== 0) return sameTypeDiff
+        return b.count - a.count || a.name.localeCompare(b.name)
+      })
+      .map((e) => `${e.type}:${e.id}`)
+  })
+
   useEffect(() => {
     inputRef.current?.focus()
   }, [])
@@ -72,38 +103,31 @@ export const ChipPopover = ({
 
   const isChecklistMode = sourceTag === null
 
-  const mruScore = (entity: EntitySummary): number =>
-    mruTags[`${entity.type}:${entity.id}`] ?? 0
-
   let candidates: EntitySummary[]
-  if (isChecklistMode) {
+  if (trimmed) {
     const ranked = rankEntities(allEntities, query)
-    candidates = trimmed
+    candidates = isChecklistMode
       ? ranked
-      : [...ranked].sort((a, b) => {
-          const aChecked = attachedByKey.has(`${a.type}:${a.id}`) ? 1 : 0
-          const bChecked = attachedByKey.has(`${b.type}:${b.id}`) ? 1 : 0
-          if (aChecked !== bChecked) return bChecked - aChecked
-          const mruDiff = mruScore(b) - mruScore(a)
-          if (mruDiff !== 0) return mruDiff
-          return b.count - a.count || a.name.localeCompare(b.name)
-        })
+      : ranked.filter(
+          (entity) =>
+            !(entity.type === sourceTag.type && entity.id === sourceTag.id),
+        )
   } else {
-    const ranked = rankEntities(allEntities, query).filter(
-      (entity) =>
-        !(entity.type === sourceTag.type && entity.id === sourceTag.id),
-    )
-    candidates = trimmed
-      ? ranked
-      : [...ranked].sort((a, b) => {
-          const mruDiff = mruScore(b) - mruScore(a)
-          if (mruDiff !== 0) return mruDiff
-          const sameTypeDiff =
-            (a.type === sourceTag.type ? 0 : 1) -
-            (b.type === sourceTag.type ? 0 : 1)
-          if (sameTypeDiff !== 0) return sameTypeDiff
-          return b.count - a.count || a.name.localeCompare(b.name)
-        })
+    const orderRank = new Map<string, number>()
+    for (let i = 0; i < initialOrderKeys.length; i++) {
+      orderRank.set(initialOrderKeys[i]!, i)
+    }
+    const pool = isChecklistMode
+      ? allEntities
+      : allEntities.filter(
+          (entity) =>
+            !(entity.type === sourceTag.type && entity.id === sourceTag.id),
+        )
+    candidates = [...pool].sort((a, b) => {
+      const ra = orderRank.get(`${a.type}:${a.id}`) ?? Number.MAX_SAFE_INTEGER
+      const rb = orderRank.get(`${b.type}:${b.id}`) ?? Number.MAX_SAFE_INTEGER
+      return ra - rb || a.name.localeCompare(b.name)
+    })
   }
 
   const visible = candidates.slice(0, 16)
@@ -128,9 +152,11 @@ export const ChipPopover = ({
     const existing = attachedByKey.get(key)
     if (existing) onRemove(existing)
     else onAdd({ type: entity.type, id: entity.id, name: entity.name })
-    setQuery('')
-    setSelectedIndex(0)
-    setArrowNavigated(false)
+    if (trimmed) {
+      setQuery('')
+      setSelectedIndex(0)
+      setArrowNavigated(false)
+    }
     inputRef.current?.focus()
   }
 
@@ -204,9 +230,8 @@ export const ChipPopover = ({
       }}
       style={{
         position: 'absolute',
-        right: 0,
-        top: '100%',
-        marginTop: 6,
+        right: 10,
+        top: 36,
         width: 280,
         background: 'var(--surface)',
         border: '1px solid var(--border-strong)',

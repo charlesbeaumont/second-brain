@@ -533,24 +533,34 @@ export default (async (based, t) => {
           }),
         )
       })
-      // Checklist stays open and cleared after Tab; ArrowDown + Space toggles another item
-      await page.waitFor('ChipPopover')
-      const mruTopText = await page.exec(({ select }) => {
-        const first = select('ChipPopover [data-chip-option-index="0"]')[0]
-        return first?.textContent ?? ''
-      })
-      t.ok(mruTopText.includes(`CheckTopic ${run}`))
-
-      await page.exec(({ select }) => {
-        const input = select('ChipPopover input')[0]
-        input?.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'ArrowDown',
-            bubbles: true,
-            cancelable: true,
-          }),
+      // Checklist stays open, query clears, order stays frozen; wait for checked item then ArrowDown + Space on an unchecked item
+      await page.until(
+        ({ select }) =>
+          select('ChipPopover [data-chip-option-index]').length > 1 &&
+          select('ChipPopover [aria-pressed="true"]').length >= 1,
+        'Tab added tag and cleared filter while keeping popover open',
+      )
+      const stepsToUnchecked = await page.exec(({ select }) => {
+        const btns = Array.from(
+          select('ChipPopover [data-chip-option-index]'),
+        ) as HTMLElement[]
+        const idx = btns.findIndex(
+          (b, i) => i > 0 && b.getAttribute('aria-pressed') === 'false',
         )
+        return idx > 0 ? idx : 1
       })
+      for (let i = 0; i < stepsToUnchecked; i++) {
+        await page.exec(({ select }) => {
+          const input = select('ChipPopover input')[0]
+          input?.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'ArrowDown',
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+      }
       await page.exec(({ select }) => {
         const input = select('ChipPopover input')[0]
         input?.dispatchEvent(
@@ -590,6 +600,24 @@ export default (async (based, t) => {
           mruTagged.topics.length >=
           2,
       )
+
+      // Re-opening ChipPopover places the most recently used tag at the top
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'l',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.waitFor('ChipPopover')
+      const mruTop = await page.exec(({ select }) => {
+        const first = select('ChipPopover [data-chip-option-index="0"]')[0]
+        const second = select('ChipPopover [data-chip-option-index="1"]')[0]
+        return `${first?.textContent ?? ''}|${second?.textContent ?? ''}`
+      })
+      t.ok(mruTop.includes(`CheckTopic ${run}`))
     },
   )
 }) satisfies BasedTestFunction

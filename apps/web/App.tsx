@@ -142,9 +142,9 @@ const scrollElementIntoSafeViewport = (
   const rect = el.getBoundingClientRect()
   const safeBottom = window.innerHeight - bottomClearance
   if (rect.top < topClearance) {
-    window.scrollBy({ top: rect.top - topClearance, behavior: 'instant' })
+    window.scrollTo(0, Math.max(0, window.scrollY + (rect.top - topClearance)))
   } else if (rect.bottom > safeBottom) {
-    window.scrollBy({ top: rect.bottom - safeBottom, behavior: 'instant' })
+    window.scrollTo(0, Math.max(0, window.scrollY + (rect.bottom - safeBottom)))
   }
 }
 
@@ -559,7 +559,9 @@ export const BrainApp = () => {
     requestAnimationFrame(() => {
       const el = document.querySelector(`[data-directory-index="${nextIdx}"]`)
       if (el instanceof HTMLElement) {
-        scrollElementIntoSafeViewport(el, headerHeight + 16, 60)
+        const headerBottom =
+          headerRef.current?.getBoundingClientRect().bottom ?? headerHeight
+        scrollElementIntoSafeViewport(el, headerBottom + 16, 60)
       }
     })
   }
@@ -578,7 +580,9 @@ export const BrainApp = () => {
     requestAnimationFrame(() => {
       const el = document.querySelector(`[data-snippet-id="${nextId}"]`)
       if (el instanceof HTMLElement) {
-        scrollElementIntoSafeViewport(el, headerHeight + 44, 60)
+        const headerBottom =
+          headerRef.current?.getBoundingClientRect().bottom ?? headerHeight
+        scrollElementIntoSafeViewport(el, headerBottom + 48, 60)
       }
     })
   }
