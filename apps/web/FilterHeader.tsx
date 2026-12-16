@@ -368,6 +368,7 @@ export const ClusterTabs = ({
           <styled.button
             key={mode}
             type="button"
+            tabIndex={-1}
             onClick={() => onSelectMode(mode)}
             style={{
               display: 'inline-flex',
@@ -407,6 +408,7 @@ export const ClusterTabs = ({
 
     <styled.button
       type="button"
+      tabIndex={-1}
       onClick={onOpenCapture}
       style={subtleButtonStyle}
     >

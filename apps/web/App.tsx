@@ -789,7 +789,11 @@ export const BrainApp = () => {
       .catch((err) => console.warn('upsert-entity failed', err))
   }
 
-  const deleteEntity = (type: EntityType, id: number) => {
+  const deleteEntity = (
+    type: EntityType,
+    id: number,
+    mode: 'detach' | 'archive-exclusive' = 'detach',
+  ) => {
     setPinnedTags((prev) =>
       prev.filter((t) => !(t.type === type && t.id === id)),
     )
@@ -801,7 +805,7 @@ export const BrainApp = () => {
       setSelectedEntity(null)
     }
     void client
-      .call('delete-entity', { type, id })
+      .call('delete-entity', { type, id, mode })
       .catch((err) => console.warn('delete-entity failed', err))
   }
 
@@ -1560,6 +1564,7 @@ export const BrainApp = () => {
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <styled.button
               type="button"
+              tabIndex={-1}
               aria-label="Sync"
               title={syncing ? 'Syncing...' : 'Sync now'}
               disabled={syncing}
@@ -1593,6 +1598,7 @@ export const BrainApp = () => {
             </styled.button>
             <styled.button
               type="button"
+              tabIndex={-1}
               aria-label="Settings"
               title="Settings (m)"
               onClick={() => setManageOpen(true)}
@@ -1619,6 +1625,7 @@ export const BrainApp = () => {
             </styled.button>
             <styled.button
               type="button"
+              tabIndex={-1}
               aria-label="Shortcuts"
               title="Shortcuts (?)"
               onClick={() => setShortcutsOpen(true)}

@@ -195,6 +195,47 @@ export default (async (based, t) => {
       await based.call('delete-snippet', { id: created.id })
       const gone = await based.db.query('snippet', created.id).get()
       t.equal(gone, null)
+
+      // archive-exclusive deletes the entity, archives exclusive snippets, and keeps shared snippets active
+      const doomedTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `DoomedTopic ${run}`,
+      })
+      const keepTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `KeepTopic ${run}`,
+      })
+      const exclusiveSnippet = await based.call('capture-snippet', {
+        body: `${run} Only tagged with DoomedTopic`,
+        topics: [doomedTopic.id],
+      })
+      const sharedSnippet = await based.call('capture-snippet', {
+        body: `${run} Tagged with DoomedTopic and KeepTopic`,
+        topics: [doomedTopic.id, keepTopic.id],
+      })
+
+      const delRes = await based.call('delete-entity', {
+        type: 'topic',
+        id: doomedTopic.id,
+        mode: 'archive-exclusive',
+      })
+      t.equal(delRes.archivedCount, 1)
+
+      const exclAfter = await t.until(
+        based.db
+          .query('snippet', exclusiveSnippet.id)
+          .include('archivedAt', 'unassigned'),
+        (n) => typeof n?.archivedAt === 'number' && n.archivedAt > 0,
+      )
+      t.equal(exclAfter.unassigned, true)
+
+      const sharedAfter = await based.db
+        .query('snippet', sharedSnippet.id)
+        .include('archivedAt', 'unassigned', 'topics.id')
+        .get()
+      t.equal(sharedAfter?.archivedAt ?? null, null)
+      t.equal(sharedAfter?.unassigned, false)
+      t.equal(sharedAfter?.topics.length, 1)
     },
   )
 

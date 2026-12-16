@@ -301,7 +301,19 @@ export default (async (based, t) => {
         ({ select }) => select('ShortcutsPopover', 'click chip to move').length,
       )
       t.equal(hasOldHint, 0)
-      await page.click('ShortcutsPopover button[aria-label="Close shortcuts"]')
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.until(
+        ({ select }) => select('ShortcutsPopover').length === 0,
+        'ShortcutsPopover closes with Escape',
+      )
 
       await page.click('footer button[aria-label="Settings"]')
       await page.waitFor('ManagePopover')
@@ -314,14 +326,18 @@ export default (async (based, t) => {
       )
       t.equal(hasSyncAndIndex, true)
 
-      // Taxonomy tab combines People, Projects, Topics into one tab
+      // Taxonomy tab combines People, Projects, Topics into one tab with + Add popover
       await page.click('ManagePopover button', 'Taxonomy')
       await page.click('ManagePopover button', 'Topics')
+      await page.click('ManagePopover button', 'Add')
       await page.type(
-        'ManagePopover input[placeholder="Add topic..."]',
+        'ManagePopover [data-taxonomy-add-popover] input[placeholder="Add topic..."]',
         addedTopic,
       )
-      await page.click('ManagePopover button', 'Add')
+      await page.click(
+        'ManagePopover [data-taxonomy-add-popover] button',
+        'Create',
+      )
       await page.until(
         ({ select }, name) => select('ManagePopover button', name).length >= 1,
         'new topic listed in taxonomy tab',
@@ -758,6 +774,53 @@ export default (async (based, t) => {
           .include('unassigned')
           .get()
         t.equal(dbInbox?.unassigned, false)
+
+        // Batch 3: Safe entity deletion dialog offers Detach label vs Archive exclusive
+        const tempTopic = await based.call('upsert-entity', {
+          type: 'topic',
+          name: `TempDel ${run}`,
+        })
+        const tempExcl = await based.call('capture-snippet', {
+          body: `${run} Exclusive to TempDel`,
+          topics: [tempTopic.id],
+        })
+        await p2.click('footer button[aria-label="Settings"]')
+        await p2.waitFor('ManagePopover')
+        await p2.click('ManagePopover button', 'Taxonomy')
+        await p2.click('ManagePopover button', 'Topics')
+        await p2.until(
+          ({ select }, name: string) =>
+            select('ManagePopover button', name).length >= 1,
+          'TempDel topic appears in Taxonomy',
+          `TempDel ${run}`,
+        )
+        await p2.exec(({ select }, name: string) => {
+          const rows = Array.from(select('ManagePopover div'))
+          const row = rows.find(
+            (el) =>
+              el.textContent?.includes(name) &&
+              el.querySelectorAll('button').length === 3,
+          )
+          const delBtn = Array.from(row?.querySelectorAll('button') ?? []).find(
+            (b) => b.textContent?.trim() === 'Delete',
+          )
+          delBtn?.click()
+        }, `TempDel ${run}`)
+
+        await p2.waitFor('ManagePopover [data-delete-entity-dialog]')
+        await p2.click(
+          'ManagePopover [data-delete-entity-dialog] button',
+          'Archive exclusive',
+        )
+
+        const archivedExcl = await t.until(
+          based.db
+            .query('snippet', tempExcl.id)
+            .include('archivedAt', 'unassigned'),
+          (n) => typeof n?.archivedAt === 'number' && n.archivedAt > 0,
+          'Archive exclusive moved exclusive snippet to Logbook',
+        )
+        t.equal(archivedExcl.unassigned, true)
       } finally {
         await p2.close()
       }
