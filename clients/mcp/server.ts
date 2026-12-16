@@ -606,10 +606,22 @@ const createSecondBrainMcpServer = (): McpServer => {
       const captured = ids
         .map((id) => byId.get(id))
         .filter((row): row is SnippetView => row !== undefined)
-      const duplicateCount = results.filter((r) => r.duplicate).length
+      const newIds = new Set(
+        results.filter((r) => !r.duplicate).map((r) => r.id),
+      )
+      const duplicateIds = [
+        ...new Set(
+          results
+            .filter((r) => r.duplicate && !newIds.has(r.id))
+            .map((r) => r.id),
+        ),
+      ]
 
       const unresolvedLines: string[] = []
+      const listedIds = new Set<number>()
       for (const result of results) {
+        if (listedIds.has(result.id)) continue
+        listedIds.add(result.id)
         for (const miss of result.unresolved) {
           const closest = rankEntities(
             snapshot.entities.filter((e) => e.type === miss.type),
@@ -623,16 +635,27 @@ const createSecondBrainMcpServer = (): McpServer => {
         }
       }
 
+      const plural = (n: number) => `${n} snippet${n === 1 ? '' : 's'}`
       const title =
-        captured.length === 1
-          ? 'Captured 1 snippet'
-          : `Captured ${captured.length} snippets`
+        newIds.size === 0
+          ? `Already captured ${plural(duplicateIds.length)}`
+          : `Captured ${plural(newIds.size)}`
+      const subtitleParts = [
+        ...(unresolvedLines.length > 0
+          ? [
+              `${unresolvedLines.length} label${unresolvedLines.length === 1 ? '' : 's'} to place`,
+            ]
+          : []),
+        ...(newIds.size > 0 && duplicateIds.length > 0
+          ? [`${duplicateIds.length} already existed`]
+          : []),
+      ]
       const subtitle =
-        unresolvedLines.length > 0
-          ? `${unresolvedLines.length} label${unresolvedLines.length === 1 ? '' : 's'} to place`
-          : duplicateCount > 0
-            ? `${duplicateCount} already existed`
-            : 'Saved live'
+        subtitleParts.length > 0 ? subtitleParts.join(' · ') : 'Saved live'
+      const duplicateNote =
+        duplicateIds.length > 0
+          ? `Already existed, nothing new saved: ${duplicateIds.map((id) => `#${id}`).join(', ')}`
+          : undefined
 
       const structured: AppViewPayload = {
         view: unresolvedLines.length > 0 ? 'assign' : 'captured',
@@ -644,6 +667,7 @@ const createSecondBrainMcpServer = (): McpServer => {
 
       const text = [
         formatSnippetsMarkdown(title, captured),
+        ...(duplicateNote ? ['', duplicateNote] : []),
         ...(unresolvedLines.length > 0
           ? [
               '',
@@ -1003,9 +1027,16 @@ const createSecondBrainMcpServer = (): McpServer => {
     },
     async (args) => {
       await getBrainClient().call('delete-snippet', { id: args.id })
-      return {
-        content: [{ type: 'text', text: `Deleted snippet #${args.id}.` }],
-      }
+      const settled = await fetchBrainSnapshot({
+        expectSnippetMatch: (rows) => !rows.some((r) => r.id === args.id),
+      }).then(
+        () => true,
+        () => false,
+      )
+      const text = settled
+        ? `Deleted snippet #${args.id}.`
+        : `Deleted snippet #${args.id}. Search may still show it for a few seconds.`
+      return { content: [{ type: 'text', text }] }
     },
   )
 

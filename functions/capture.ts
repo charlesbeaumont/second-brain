@@ -183,28 +183,6 @@ export const captureSnippets = async (
   for (let index = 0; index < items.length; index++) {
     const item = items[index]!
     const requestId = requestIds[index]
-    const prior = existing[index]
-    if (prior) {
-      results.push({
-        id: prior.id,
-        uuid: prior.uuid ?? '',
-        duplicate: true,
-        unassigned: Boolean(prior.unassigned),
-        unresolved: [],
-      })
-      handles.push(null)
-      continue
-    }
-    if (requestId && seenRequestIds.has(requestId)) {
-      results.push({
-        ...results[seenRequestIds.get(requestId)!]!,
-        duplicate: true,
-      })
-      handles.push(null)
-      continue
-    }
-    if (requestId) seenRequestIds.set(requestId, index)
-
     const links: Record<EntityType, number[]> = {
       person: [],
       project: [],
@@ -218,9 +196,35 @@ export const captureSnippets = async (
           unresolved.push({ type, ref: describeRef(ref) })
         } else if (!links[type].includes(id)) {
           links[type].push(id)
-          usedIds[type].add(id)
         }
       }
+    }
+
+    const prior = existing[index]
+    if (prior) {
+      const unassigned = Boolean(prior.unassigned)
+      results.push({
+        id: prior.id,
+        uuid: prior.uuid ?? '',
+        duplicate: true,
+        unassigned,
+        // Once the user has placed the snippet, the retry's old labels are moot.
+        unresolved: unassigned ? unresolved : [],
+      })
+      handles.push(null)
+      continue
+    }
+    if (requestId && seenRequestIds.has(requestId)) {
+      results.push({
+        ...results[seenRequestIds.get(requestId)!]!,
+        duplicate: true,
+      })
+      handles.push(null)
+      continue
+    }
+    if (requestId) seenRequestIds.set(requestId, index)
+    for (const [type] of ENTITY_BUCKETS) {
+      for (const id of links[type]) usedIds[type].add(id)
     }
 
     const kind = item.kind ?? 'thought'

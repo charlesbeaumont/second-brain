@@ -148,6 +148,14 @@ try {
   assert.equal(retried.structuredContent, undefined)
   assert.ok(retried.content[0].text.includes(`#${unplacedSnippet.id}`))
   assert.ok(!retried.content[0].text.includes('Note for assistant'))
+  assert.ok(retried.content[0].text.includes('Already captured 1 snippet'))
+  assert.ok(
+    retried.content[0].text.includes(
+      `Already existed, nothing new saved: #${unplacedSnippet.id}`,
+    ),
+  )
+  assert.ok(retried.content[0].text.includes('Labels not found'))
+  assert.ok(retried.content[0].text.includes(unknownPerson))
 
   const rejected = await client.callTool({
     name: 'update_snippets',
@@ -196,6 +204,22 @@ try {
     },
   })
   assert.equal(withArchived.structuredContent.snippets.length, 1)
+
+  const doomed = await client.callTool({
+    name: 'capture_snippets',
+    arguments: { items: [{ body: `${run} delete me` }] },
+  })
+  const doomedId = doomed.structuredContent.snippets[0].id
+  const deleted = await client.callTool({
+    name: 'delete_snippet',
+    arguments: { id: doomedId },
+  })
+  assert.equal(deleted.content[0].text, `Deleted snippet #${doomedId}.`)
+  const afterDelete = await client.callTool({
+    name: 'search_brain',
+    arguments: { query: `${run} delete me`, includeSemantic: false },
+  })
+  assert.equal(afterDelete.structuredContent.snippets.length, 0)
 
   console.log(
     `MCP integration test passed: ${tools.length} tools, ui://second-brain/app.html (${Math.round(res.contents[0].text.length / 1024)} KB), bulk upsert/capture/context/search/update, unresolved names, retries, text format and bulk updates verified.`,

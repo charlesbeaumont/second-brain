@@ -428,4 +428,26 @@ export default (async (based, t) => {
       }
     },
   )
+
+  await t.test(
+    'a retried capture still reports labels that remain unplaced',
+    async () => {
+      const unknownName = `Retry Nobody ${run}`
+      const items = [
+        {
+          body: `${run} retry unplaced`,
+          people: [unknownName],
+          requestId: `retry-unplaced-${run}`,
+        },
+      ]
+      const first = await based.call('capture-snippets', { items })
+      t.equal(first.results[0]!.unresolved[0]!.ref, unknownName)
+
+      const retry = await based.call('capture-snippets', { items })
+      t.equal(retry.results[0]!.duplicate, true)
+      t.equal(retry.results[0]!.unassigned, true)
+      t.equal(retry.results[0]!.unresolved[0]!.ref, unknownName)
+      t.equal(retry.results[0]!.unresolved[0]!.type, 'person')
+    },
+  )
 }) satisfies BasedTestFunction
