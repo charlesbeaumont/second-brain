@@ -232,7 +232,15 @@ export default (async (based, payload) => {
     : null
   const result =
     !cloud || cloud.pulled > 0
-      ? await reconcileOplogIntoBased(based, syncDir, { rebuild: false })
+      ? await reconcileOplogIntoBased(based, syncDir, {
+          rebuild: false,
+          ...(cloud
+            ? {
+                onlyEntityKeys: new Set(cloud.touchedEntityKeys),
+                onlySnippetUuids: new Set(cloud.touchedSnippetUuids),
+              }
+            : {}),
+        })
       : null
   const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
   const meta = getCloudSyncStatusMeta(syncDir)

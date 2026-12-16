@@ -40,6 +40,8 @@ export type CloudSyncResult = {
   pulled: number
   pushed: number
   latestSeq: number
+  touchedEntityKeys: string[]
+  touchedSnippetUuids: string[]
 }
 
 type RemoteOpRow = {
@@ -210,6 +212,8 @@ export const syncWithCloud = async (opts: {
   let pushed = 0
   let since = opts.fullPull ? 0 : state.lastPulledSeq
   let latestSeq = state.lastPulledSeq
+  const touchedEntityKeys = new Set<string>()
+  const touchedSnippetUuids = new Set<string>()
 
   // 1. Pull only new ops since `lastPulledSeq` (paginated)
   let hasMore = true
@@ -238,9 +242,25 @@ export const syncWithCloud = async (opts: {
       const plainPayload = decryptOpPayload(row.payload, encKey)
       const parsed = parseJsonlOps(plainPayload, row.dev)
       if (parsed.length === 0) continue
+      const op = parsed[0]!
+      if (op.op === 'entity.upsert' || op.op === 'entity.delete') {
+        touchedEntityKeys.add(`${op.entityType}:${op.slug}`)
+      } else {
+        touchedSnippetUuids.add(op.uuid)
+        if (op.op === 'snippet.create' && op.tags) {
+          for (const [eType, eSlug] of op.tags) {
+            touchedEntityKeys.add(`${eType}:${eSlug}`)
+          }
+        } else if (
+          op.op === 'snippet.addTag' ||
+          op.op === 'snippet.removeTag'
+        ) {
+          touchedEntityKeys.add(`${op.entityType}:${op.slug}`)
+        }
+      }
       const shard = shardFilename(row.dev, row.ts)
       const list = byShard.get(shard) ?? []
-      list.push(serializeOp(parsed[0]!))
+      list.push(serializeOp(op))
       byShard.set(shard, list)
       pulled++
     }
@@ -308,6 +328,8 @@ export const syncWithCloud = async (opts: {
     pulled,
     pushed,
     latestSeq: state.lastPulledSeq,
+    touchedEntityKeys: Array.from(touchedEntityKeys),
+    touchedSnippetUuids: Array.from(touchedSnippetUuids),
   }
 }
 
