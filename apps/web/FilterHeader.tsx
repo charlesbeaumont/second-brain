@@ -1,11 +1,11 @@
-import type { RefObject } from 'react'
+import { useState, type RefObject } from 'react'
 import { Plus, Search, X } from 'lucide-react'
 import { styled } from '@based'
 import {
   CLUSTER_MODES,
   parseSearchInput,
   rankEntities,
-  stripTrailingSlashToken,
+  stripTrailingTagToken,
   type ClusterMode,
   type EntitySummary,
   type EntityTag,
@@ -66,14 +66,20 @@ export const SearchBar = ({
   onClearAll,
   onSubmitTopDirectory,
 }: SearchBarProps) => {
+  const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(0)
   const parsed = parseSearchInput(rawQuery)
   const pinnedKeys = new Set(pinnedTags.map((t) => `${t.type}:${t.id}`))
 
-  const slashSuggestions = parsed.isSlashActive
-    ? rankEntities(allEntities, parsed.slashQuery)
+  const tagSuggestions = parsed.isTagActive
+    ? rankEntities(allEntities, parsed.tagQuery)
         .filter((e) => !pinnedKeys.has(`${e.type}:${e.id}`))
         .slice(0, 6)
     : []
+
+  const clampedSuggestionIndex =
+    tagSuggestions.length === 0
+      ? 0
+      : Math.min(selectedSuggestionIndex, tagSuggestions.length - 1)
 
   return (
     <div style={{ position: 'relative' }}>
@@ -129,29 +135,52 @@ export const SearchBar = ({
         <input
           ref={inputRef}
           value={rawQuery}
-          onChange={(e) => onQueryChange(e.target.value)}
-          placeholder="Search snippets, or type / to add a tag..."
+          onChange={(e) => {
+            onQueryChange(e.target.value)
+            setSelectedSuggestionIndex(0)
+          }}
+          placeholder="Search snippets, or # to filter by tag..."
           onKeyDown={(e) => {
             if (e.key === 'Backspace' && !rawQuery && pinnedTags.length > 0) {
               const last = pinnedTags[pinnedTags.length - 1]
               if (last) onUnpinTag(last)
             } else if (
-              (e.key === 'Enter' || e.key === 'Tab') &&
-              parsed.isSlashActive &&
-              slashSuggestions[0]
+              e.key === 'ArrowDown' &&
+              parsed.isTagActive &&
+              tagSuggestions.length > 0
             ) {
               e.preventDefault()
-              const top = slashSuggestions[0]
+              setSelectedSuggestionIndex(
+                (clampedSuggestionIndex + 1) % tagSuggestions.length,
+              )
+            } else if (
+              e.key === 'ArrowUp' &&
+              parsed.isTagActive &&
+              tagSuggestions.length > 0
+            ) {
+              e.preventDefault()
+              setSelectedSuggestionIndex(
+                (clampedSuggestionIndex - 1 + tagSuggestions.length) %
+                  tagSuggestions.length,
+              )
+            } else if (
+              (e.key === 'Enter' || e.key === 'Tab') &&
+              parsed.isTagActive &&
+              tagSuggestions[clampedSuggestionIndex]
+            ) {
+              e.preventDefault()
+              const chosen = tagSuggestions[clampedSuggestionIndex]
               onPinTag({
-                id: top.id,
-                type: top.type,
-                name: top.name,
-                slug: top.slug,
+                id: chosen.id,
+                type: chosen.type,
+                name: chosen.name,
+                slug: chosen.slug,
               })
-              onQueryChange(stripTrailingSlashToken(rawQuery))
+              onQueryChange(stripTrailingTagToken(rawQuery))
+              setSelectedSuggestionIndex(0)
             } else if (
               e.key === 'Enter' &&
-              !parsed.isSlashActive &&
+              !parsed.isTagActive &&
               onSubmitTopDirectory
             ) {
               e.preventDefault()
@@ -188,7 +217,7 @@ export const SearchBar = ({
         )}
       </div>
 
-      {parsed.isSlashActive && (
+      {parsed.isTagActive && (
         <div
           style={{
             position: 'absolute',
@@ -204,7 +233,7 @@ export const SearchBar = ({
             overflow: 'hidden',
           }}
         >
-          {slashSuggestions.length === 0 ? (
+          {tagSuggestions.length === 0 ? (
             <div
               style={{
                 padding: '10px 12px',
@@ -212,15 +241,17 @@ export const SearchBar = ({
                 color: 'var(--fg-dim)',
               }}
             >
-              No matching tags for &quot;/{parsed.slashQuery}&quot;
+              No matching tags for &quot;#{parsed.tagQuery}&quot;
             </div>
           ) : (
-            slashSuggestions.map((entity, idx) => {
+            tagSuggestions.map((entity, idx) => {
               const tone = chipTone(entity.type)
+              const selected = idx === clampedSuggestionIndex
               return (
                 <styled.button
                   key={`${entity.type}:${entity.id}`}
                   type="button"
+                  onMouseEnter={() => setSelectedSuggestionIndex(idx)}
                   onClick={() => {
                     onPinTag({
                       id: entity.id,
@@ -228,7 +259,8 @@ export const SearchBar = ({
                       name: entity.name,
                       slug: entity.slug,
                     })
-                    onQueryChange(stripTrailingSlashToken(rawQuery))
+                    onQueryChange(stripTrailingTagToken(rawQuery))
+                    setSelectedSuggestionIndex(0)
                     inputRef.current?.focus()
                   }}
                   style={{
@@ -238,8 +270,9 @@ export const SearchBar = ({
                     justifyContent: 'space-between',
                     padding: '7px 12px',
                     border: 'none',
-                    background:
-                      idx === 0 ? 'var(--surface-hover)' : 'transparent',
+                    background: selected
+                      ? 'var(--surface-hover)'
+                      : 'transparent',
                     color: 'var(--fg)',
                     fontSize: 13,
                     textAlign: 'left',

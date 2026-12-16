@@ -21,6 +21,7 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0013](./0013-github-repo-sharded-oplog-sync.md)                    | Private GitHub repo transport with unique device IDs, monthly sharding, and 20s debounced push                       | Superseded by ADR-0014 | 2026-12-06 | Architecture      |
 | [ADR-0014](./0014-cloudflare-worker-d1-oplog-sync.md)                   | Personal Cloudflare Worker + D1 monotonic op-log sync relay (`GET /ops?since=seq`, `POST /ops`, Bearer secret)       | Accepted               | 2026-12-10 | Architecture      |
 | [ADR-0015](./0015-minimal-ui-copy.md)                                   | Minimal UI copy — no explanatory prose, technical parentheticals, or internal sync telemetry in UI chrome            | Accepted               | 2026-12-11 | UI & UX           |
+| [ADR-0016](./0016-stay-in-place-transition-state.md)                    | Stay-in-Place transition state for view-changing actions, open-only Threads, and `/` search vs `#` tag filter        | Accepted               | 2026-04-19 | UI & UX           |
 
 ## How we track ADRs
 

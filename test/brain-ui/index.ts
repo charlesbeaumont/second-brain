@@ -84,8 +84,29 @@ export default (async (based, t) => {
   )
 
   await t.test(
-    'unified search matches wording directly and /tag pins a chip; People shows entity picker',
+    'unified search matches wording directly, / focuses search, and #tag pins a chip; People shows entity picker',
     async () => {
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: '/',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      const slashFocus = await page.exec(({ select, window }) => {
+        const input = select('SearchBar input')[0] as
+          | HTMLInputElement
+          | undefined
+        return {
+          focused: window.document.activeElement === input,
+          value: input?.value ?? '',
+        }
+      })
+      t.equal(slashFocus.focused, true)
+      t.equal(slashFocus.value, '')
+
       await page.type('SearchBar input', 'six weeks ago')
       await page.until(
         ({ select }, keep, drop) =>
@@ -96,13 +117,13 @@ export default (async (based, t) => {
         `${run} Raise pricing`,
       )
 
-      await page.type('SearchBar input', `/Nora ${run}`)
+      await page.type('SearchBar input', `#Nora ${run}`)
       await page.click('SearchBar button', `Nora ${run}`)
       await page.until(
         ({ select }, keep, drop) =>
           select('SnippetRow', keep).length === 1 &&
           select('SnippetRow', drop).length === 0,
-        'slash tag pin filters to Nora',
+        'hash tag pin filters to Nora',
         `${run} Raise pricing`,
         `${run} Older note`,
       )
@@ -618,6 +639,128 @@ export default (async (based, t) => {
         return `${first?.textContent ?? ''}|${second?.textContent ?? ''}`
       })
       t.ok(mruTop.includes(`CheckTopic ${run}`))
+    },
+  )
+
+  await t.test(
+    'Batch 2: Threads is open-only and Stay-in-Place keeps resolved threads & tagged Inbox items until view switch',
+    async () => {
+      const inboxItem = await based.call('capture-snippet', {
+        body: `${run} Batch 2 inbox stay-in-place item`,
+        kind: 'thought',
+      })
+      const openThreadItem = await based.call('capture-snippet', {
+        body: `${run} Batch 2 open thread to resolve`,
+        kind: 'thread',
+      })
+
+      const p2 = await based.browser.open(url)
+      try {
+        await p2.waitFor('BrainApp')
+
+        // Threads tab is open-only: old resolved Raise pricing is hidden; new open thread is visible
+        await p2.click('ClusterTabs button', 'Threads')
+        await p2.waitFor('SnippetRow', `${run} Batch 2 open thread to resolve`)
+        const resolvedHiddenInThreads = await p2.exec(
+          ({ select }, resolvedMarker) =>
+            select('SnippetRow', resolvedMarker).length,
+          `${run} Raise pricing`,
+        )
+        t.equal(resolvedHiddenInThreads, 0)
+
+        // Resolving thread keeps it in place with data-leaving="true"
+        await p2.until(
+          ({ select }, marker: string) => {
+            const row = select('SnippetRow', marker)[0]
+            const dot = row?.querySelector(
+              'button[aria-label="Resolve thread"]',
+            ) as HTMLButtonElement | null
+            if (!dot) return false
+            dot.click()
+            return true
+          },
+          'clicked resolve dot in Threads view',
+          `${run} Batch 2 open thread to resolve`,
+        )
+        await p2.until(
+          ({ select }, marker: string) => {
+            const row = select('SnippetRow', marker)[0]
+            return row?.getAttribute('data-leaving') === 'true'
+          },
+          'resolved thread stays in place with calm leaving state',
+          `${run} Batch 2 open thread to resolve`,
+        )
+
+        // Switching to Inbox clears Threads retained set; returning to Threads hides resolved thread
+        await p2.click('ClusterTabs button', 'Inbox')
+        await p2.waitFor(
+          'SnippetRow',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+
+        await p2.click('ClusterTabs button', 'Threads')
+        await p2.until(
+          ({ select }, marker: string) =>
+            select('SnippetRow', marker).length === 0,
+          'resolved thread leaves Threads view after returning',
+          `${run} Batch 2 open thread to resolve`,
+        )
+
+        // Back in Inbox: tagging unassigned item keeps it in place with data-leaving="true"
+        await p2.click('ClusterTabs button', 'Inbox')
+        await p2.waitFor(
+          'SnippetRow',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+        await p2.exec(({ select }, target) => {
+          const row = select('SnippetRow', target)[0] as HTMLElement | undefined
+          row?.click()
+        }, `${run} Batch 2 inbox stay-in-place item`)
+        await p2.exec(({ window }) => {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'l',
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+        await p2.waitFor('ChipPopover')
+        await p2.type('ChipPopover input', `Nora ${run}`)
+        await p2.click('ChipPopover button', `Nora ${run}`)
+
+        await p2.until(
+          ({ select }, marker: string) => {
+            const row = select('SnippetRow', marker)[0]
+            return row?.getAttribute('data-leaving') === 'true'
+          },
+          'tagged Inbox item stays in place with leaving state',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+
+        // Leaving Inbox and coming back removes the tagged item cleanly
+        await p2.click('ClusterTabs button', 'Date')
+        await p2.click('ClusterTabs button', 'Inbox')
+        await p2.until(
+          ({ select }, marker: string) =>
+            select('SnippetRow', marker).length === 0,
+          'tagged item leaves Inbox after switching away',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+
+        const dbThread = await based.db
+          .query('snippet', openThreadItem.id)
+          .include('status')
+          .get()
+        t.equal(dbThread?.status, 'resolved')
+        const dbInbox = await based.db
+          .query('snippet', inboxItem.id)
+          .include('unassigned')
+          .get()
+        t.equal(dbInbox?.unassigned, false)
+      } finally {
+        await p2.close()
+      }
     },
   )
 }) satisfies BasedTestFunction

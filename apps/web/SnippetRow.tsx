@@ -176,6 +176,7 @@ export type ActivePopover =
 export type SnippetRowProps = {
   snippet: SnippetView
   focused: boolean
+  leaving?: boolean
   scrollMarginTop: number
   findQuery: string
   semanticScore?: number
@@ -205,6 +206,7 @@ export type SnippetRowProps = {
 export const SnippetRow = ({
   snippet,
   focused,
+  leaving = false,
   scrollMarginTop,
   findQuery,
   semanticScore,
@@ -290,6 +292,7 @@ export const SnippetRow = ({
   return (
     <div
       data-snippet-id={snippet.id}
+      data-leaving={leaving ? 'true' : undefined}
       onClick={onFocus}
       onMouseMove={(e) => onPointerMove(e.clientX, e.clientY)}
       style={{
@@ -304,6 +307,9 @@ export const SnippetRow = ({
         scrollMarginTop,
         scrollMarginBottom: 64,
         background: focused ? 'var(--surface-hover)' : 'transparent',
+        boxShadow: leaving ? 'inset 2px 0 0 var(--border-strong)' : undefined,
+        opacity: leaving ? 0.56 : 1,
+        transition: 'opacity 140ms ease',
       }}
     >
       <div

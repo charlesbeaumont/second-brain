@@ -7,8 +7,8 @@ export type ShortcutsPopoverProps = {
 
 const SHORTCUTS: ReadonlyArray<{ keys: string; label: string }> = [
   { keys: '1 – 7', label: 'Switch view' },
-  { keys: '⌘F', label: 'Search' },
-  { keys: '/tag', label: 'Filter by tag' },
+  { keys: '/  or  ⌘F', label: 'Focus search' },
+  { keys: '#tag', label: 'Filter by tag' },
   { keys: 'c', label: 'New capture' },
   { keys: 'm', label: 'Settings' },
   { keys: '?', label: 'Shortcuts' },

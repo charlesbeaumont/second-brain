@@ -181,6 +181,7 @@ export const BrainApp = () => {
   const [pinnedThreadStatus, setPinnedThreadStatus] = useState<
     Record<number, ThreadStatus>
   >({})
+  const [retainedIds, setRetainedIds] = useState<number[]>([])
   const [activePopover, setActivePopover] = useState<ActivePopover>(null)
   const [optimistic, setOptimistic] = useState<Record<number, OptimisticPatch>>(
     {},
@@ -475,11 +476,14 @@ export const BrainApp = () => {
       ? buildEntityDirectory(allEntities, snippets, entityMode, searchQuery)
       : []
 
+  const retainedIdSet = new Set(retainedIds)
+
   const filtered = filterSnippets(snippets, {
     clusterMode,
     searchQuery,
     pinnedTags,
     selectedEntity,
+    retainedIds: retainedIdSet,
   })
 
   const applyDateWindow =
@@ -533,6 +537,7 @@ export const BrainApp = () => {
         selectedEntity ? 'date' : clusterMode,
         now,
         pinnedThreadMap,
+        retainedIdSet,
       )
 
   const orderedVisibleIds: number[] = []
@@ -563,7 +568,12 @@ export const BrainApp = () => {
     setFocusedDirectoryIndex(0)
     setConfirmEmptyLogbook(false)
     setPinnedThreadStatus({})
+    setRetainedIds([])
     if (mode === 'date') setDaysVisible(30)
+  }
+
+  const retainInCurrentView = (id: number) => {
+    setRetainedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }
 
   const getDirectoryColumns = (): number => {
@@ -658,6 +668,9 @@ export const BrainApp = () => {
     setPinnedThreadStatus((prev) =>
       snippet.id in prev ? prev : { ...prev, [snippet.id]: snippet.status },
     )
+    if (clusterMode === 'thread' && nextStatus === 'resolved') {
+      retainInCurrentView(snippet.id)
+    }
     runSnippetUpdate(
       snippet,
       {
@@ -676,6 +689,9 @@ export const BrainApp = () => {
     if (to.id) {
       setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
     }
+    if (clusterMode === 'inbox' && snippet.unassigned) {
+      retainInCurrentView(snippet.id)
+    }
     runSnippetUpdate(snippet, applyTagChange(snippet, { move: { from, to } }), {
       id: snippet.id,
       move: {
@@ -691,6 +707,9 @@ export const BrainApp = () => {
   ) => {
     if (to.id) {
       setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
+    }
+    if (clusterMode === 'inbox' && snippet.unassigned) {
+      retainInCurrentView(snippet.id)
     }
     runSnippetUpdate(snippet, applyTagChange(snippet, { add: to }), {
       id: snippet.id,
@@ -884,8 +903,14 @@ export const BrainApp = () => {
 
       if (event.key === '/') {
         event.preventDefault()
+        searchInputRef.current?.focus()
+        return
+      }
+
+      if (event.key === '#') {
+        event.preventDefault()
         setRawQuery((prev) =>
-          prev.endsWith('/') ? prev : prev ? `${prev} /` : '/',
+          prev.endsWith('#') ? prev : prev ? `${prev} #` : '#',
         )
         searchInputRef.current?.focus()
         return
@@ -1387,77 +1412,88 @@ export const BrainApp = () => {
                   </styled.button>
 
                   <div style={{ paddingTop: 4 }}>
-                    {group.items.map((snippet) => (
-                      <SnippetRow
-                        key={`${group.key}:${snippet.id}`}
-                        snippet={snippet}
-                        focused={focusedId === snippet.id}
-                        scrollMarginTop={headerHeight + 48}
-                        findQuery={searchQuery}
-                        semanticScore={semanticScoreById.get(snippet.id)}
-                        hiddenClusterEntity={
-                          selectedEntity
-                            ? {
-                                type: selectedEntity.type,
-                                id: selectedEntity.id,
-                              }
-                            : group.entityType && group.entityId
-                              ? { type: group.entityType, id: group.entityId }
-                              : undefined
-                        }
-                        allEntities={allEntities}
-                        mruTags={mruTags}
-                        activePopover={activePopover}
-                        onFocus={() => setFocusedId(snippet.id)}
-                        onPointerMove={(x, y) =>
-                          handleRowPointerMove(snippet.id, x, y)
-                        }
-                        onOpenChipPopover={(tag) =>
-                          setActivePopover({
-                            kind: 'chip',
-                            snippetId: snippet.id,
-                            tag,
-                          })
-                        }
-                        onOpenMetaPopover={() =>
-                          setActivePopover({
-                            kind: 'meta',
-                            snippetId: snippet.id,
-                          })
-                        }
-                        onClosePopover={() => setActivePopover(null)}
-                        onToggleThread={() => toggleThread(snippet)}
-                        onEditBody={(body) =>
-                          runSnippetUpdate(
-                            snippet,
-                            { body },
-                            { id: snippet.id, body },
-                          )
-                        }
-                        onMoveTag={(from, to) => moveTag(snippet, from, to)}
-                        onAddTag={(to) => addTag(snippet, to)}
-                        onRemoveTag={(tag) => removeTag(snippet, tag)}
-                        onFilterTag={pinTag}
-                        onChangeKind={(kind) =>
-                          runSnippetUpdate(
-                            snippet,
-                            {
-                              kind,
-                              ...(kind !== 'thread'
-                                ? { status: 'open', resolvedAt: null }
-                                : {}),
-                            },
-                            { id: snippet.id, kind },
-                          )
-                        }
-                        onToggleArchive={() => toggleArchive(snippet)}
-                        onDelete={() =>
-                          snippet.archivedAt
-                            ? deleteSnippet(snippet)
-                            : toggleArchive(snippet)
-                        }
-                      />
-                    ))}
+                    {group.items.map((snippet) => {
+                      const isLeaving =
+                        (clusterMode === 'inbox' && !snippet.unassigned) ||
+                        (clusterMode === 'thread' &&
+                          (snippet.kind !== 'thread' ||
+                            snippet.status === 'resolved'))
+                      return (
+                        <SnippetRow
+                          key={`${group.key}:${snippet.id}`}
+                          snippet={snippet}
+                          focused={focusedId === snippet.id}
+                          leaving={isLeaving}
+                          scrollMarginTop={headerHeight + 48}
+                          findQuery={searchQuery}
+                          semanticScore={semanticScoreById.get(snippet.id)}
+                          hiddenClusterEntity={
+                            selectedEntity
+                              ? {
+                                  type: selectedEntity.type,
+                                  id: selectedEntity.id,
+                                }
+                              : group.entityType && group.entityId
+                                ? { type: group.entityType, id: group.entityId }
+                                : undefined
+                          }
+                          allEntities={allEntities}
+                          mruTags={mruTags}
+                          activePopover={activePopover}
+                          onFocus={() => setFocusedId(snippet.id)}
+                          onPointerMove={(x, y) =>
+                            handleRowPointerMove(snippet.id, x, y)
+                          }
+                          onOpenChipPopover={(tag) =>
+                            setActivePopover({
+                              kind: 'chip',
+                              snippetId: snippet.id,
+                              tag,
+                            })
+                          }
+                          onOpenMetaPopover={() =>
+                            setActivePopover({
+                              kind: 'meta',
+                              snippetId: snippet.id,
+                            })
+                          }
+                          onClosePopover={() => setActivePopover(null)}
+                          onToggleThread={() => toggleThread(snippet)}
+                          onEditBody={(body) =>
+                            runSnippetUpdate(
+                              snippet,
+                              { body },
+                              { id: snippet.id, body },
+                            )
+                          }
+                          onMoveTag={(from, to) => moveTag(snippet, from, to)}
+                          onAddTag={(to) => addTag(snippet, to)}
+                          onRemoveTag={(tag) => removeTag(snippet, tag)}
+                          onFilterTag={pinTag}
+                          onChangeKind={(kind) => {
+                            if (clusterMode === 'thread' && kind !== 'thread') {
+                              retainInCurrentView(snippet.id)
+                            }
+                            runSnippetUpdate(
+                              snippet,
+                              {
+                                kind,
+                                ...(kind !== 'thread'
+                                  ? { status: 'open', resolvedAt: null }
+                                  : {}),
+                              },
+                              { id: snippet.id, kind },
+                            )
+                          }}
+                          onToggleArchive={() => toggleArchive(snippet)}
+                          onDelete={() =>
+                            snippet.archivedAt
+                              ? deleteSnippet(snippet)
+                              : toggleArchive(snippet)
+                          }
+                        />
+                      )
+                    })}
                   </div>
                 </section>
               ))
