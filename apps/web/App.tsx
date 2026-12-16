@@ -29,6 +29,12 @@ import { CapturePopover, type DraftTag } from './CapturePopover.js'
 import { ClusterTabs, SearchBar } from './FilterHeader.js'
 import { EntityPickerView } from './EntityPickerView.js'
 import { ManagePopover } from './ManagePopover.js'
+import {
+  loadMruTags,
+  mruTagKey,
+  recordMruTags,
+  type MruTagMap,
+} from './mru-store.js'
 import { ShortcutsPopover } from './ShortcutsPopover.js'
 import { SnippetRow, type ActivePopover } from './SnippetRow.js'
 import {
@@ -128,6 +134,20 @@ const handleWindowBorderMouseDown = (event: MouseEvent<HTMLElement>) => {
   }
 }
 
+const scrollElementIntoSafeViewport = (
+  el: HTMLElement,
+  topClearance: number,
+  bottomClearance: number,
+) => {
+  const rect = el.getBoundingClientRect()
+  const safeBottom = window.innerHeight - bottomClearance
+  if (rect.top < topClearance) {
+    window.scrollBy({ top: rect.top - topClearance, behavior: 'instant' })
+  } else if (rect.bottom > safeBottom) {
+    window.scrollBy({ top: rect.bottom - safeBottom, behavior: 'instant' })
+  }
+}
+
 const isEditableElement = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName
@@ -191,6 +211,7 @@ export const BrainApp = () => {
   const [themePref, setThemePref] = useState<ThemePreference>(() =>
     loadThemePreference(),
   )
+  const [mruTags, setMruTags] = useState<MruTagMap>(() => loadMruTags())
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -537,7 +558,9 @@ export const BrainApp = () => {
     setFocusedDirectoryIndex(nextIdx)
     requestAnimationFrame(() => {
       const el = document.querySelector(`[data-directory-index="${nextIdx}"]`)
-      if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' })
+      if (el instanceof HTMLElement) {
+        scrollElementIntoSafeViewport(el, headerHeight + 16, 60)
+      }
     })
   }
 
@@ -555,7 +578,7 @@ export const BrainApp = () => {
     requestAnimationFrame(() => {
       const el = document.querySelector(`[data-snippet-id="${nextId}"]`)
       if (el instanceof HTMLElement) {
-        el.scrollIntoView({ block: 'nearest' })
+        scrollElementIntoSafeViewport(el, headerHeight + 44, 60)
       }
     })
   }
@@ -616,6 +639,9 @@ export const BrainApp = () => {
     from: EntityTag,
     to: { type: EntityType; id?: number; name?: string },
   ) => {
+    if (to.id) {
+      setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
+    }
     runSnippetUpdate(snippet, applyTagChange(snippet, { move: { from, to } }), {
       id: snippet.id,
       move: {
@@ -629,6 +655,9 @@ export const BrainApp = () => {
     snippet: SnippetView,
     to: { type: EntityType; id?: number; name?: string },
   ) => {
+    if (to.id) {
+      setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
+    }
     runSnippetUpdate(snippet, applyTagChange(snippet, { add: to }), {
       id: snippet.id,
       add: { type: to.type, ...(to.id ? { id: to.id } : { name: to.name }) },
@@ -676,6 +705,12 @@ export const BrainApp = () => {
     kind: SnippetKind
     tags: DraftTag[]
   }) => {
+    const usedKeys = draft.tags
+      .filter((t) => typeof t.id === 'number')
+      .map((t) => mruTagKey(t.type, t.id!))
+    if (usedKeys.length > 0) {
+      setMruTags((prev) => recordMruTags(prev, usedKeys))
+    }
     void client
       .call('capture-snippet', {
         body: draft.body,
@@ -1337,6 +1372,7 @@ export const BrainApp = () => {
                               : undefined
                         }
                         allEntities={allEntities}
+                        mruTags={mruTags}
                         activePopover={activePopover}
                         onFocus={() => setFocusedId(snippet.id)}
                         onPointerMove={(x, y) =>

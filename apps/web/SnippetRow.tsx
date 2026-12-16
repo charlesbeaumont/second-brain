@@ -17,6 +17,7 @@ import { parseInlineMarkdown } from '../../packages/core/markdown.js'
 import { ChipButton, chipTone } from './Chip.js'
 import { ChipPopover } from './ChipPopover.js'
 import { KindPopover } from './KindPopover.js'
+import type { MruTagMap } from './mru-store.js'
 
 const formatShortDate = (ts: number | null | undefined): string => {
   if (!ts) return ''
@@ -180,6 +181,7 @@ export type SnippetRowProps = {
   semanticScore?: number
   hiddenClusterEntity?: { type: EntityType; id: number }
   allEntities: EntitySummary[]
+  mruTags: MruTagMap
   activePopover: ActivePopover
   onFocus: () => void
   onPointerMove: (x: number, y: number) => void
@@ -208,6 +210,7 @@ export const SnippetRow = ({
   semanticScore,
   hiddenClusterEntity,
   allEntities,
+  mruTags,
   activePopover,
   onFocus,
   onPointerMove,
@@ -436,8 +439,7 @@ export const SnippetRow = ({
           justifyContent: 'flex-end',
           flexWrap: 'wrap',
           gap: 5,
-          flexShrink: 0,
-          maxWidth: '45%',
+          flex: '0 0 clamp(190px, 34%, 270px)',
         }}
       >
         {typeof semanticScore === 'number' && (
@@ -531,6 +533,7 @@ export const SnippetRow = ({
             sourceTag={activePopover.tag}
             currentTags={allTags}
             allEntities={allEntities}
+            mruTags={mruTags}
             onMove={onMoveTag}
             onAdd={onAddTag}
             onRemove={onRemoveTag}

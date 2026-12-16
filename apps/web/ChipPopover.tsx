@@ -8,11 +8,13 @@ import {
   type EntityTag,
 } from '../../packages/core/brain-view.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
+import type { MruTagMap } from './mru-store.js'
 
 export type ChipPopoverProps = {
   sourceTag: EntityTag | null
   currentTags: EntityTag[]
   allEntities: EntitySummary[]
+  mruTags: MruTagMap
   onMove: (
     from: EntityTag,
     to: { type: EntityType; id?: number; name?: string },
@@ -27,6 +29,7 @@ export const ChipPopover = ({
   sourceTag,
   currentTags,
   allEntities,
+  mruTags,
   onMove,
   onAdd,
   onRemove,
@@ -35,11 +38,13 @@ export const ChipPopover = ({
 }: ChipPopoverProps) => {
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
+  const [arrowNavigated, setArrowNavigated] = useState(false)
   const [createType, setCreateType] = useState<EntityType>(
     sourceTag?.type ?? 'project',
   )
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -67,6 +72,9 @@ export const ChipPopover = ({
 
   const isChecklistMode = sourceTag === null
 
+  const mruScore = (entity: EntitySummary): number =>
+    mruTags[`${entity.type}:${entity.id}`] ?? 0
+
   let candidates: EntitySummary[]
   if (isChecklistMode) {
     const ranked = rankEntities(allEntities, query)
@@ -76,6 +84,8 @@ export const ChipPopover = ({
           const aChecked = attachedByKey.has(`${a.type}:${a.id}`) ? 1 : 0
           const bChecked = attachedByKey.has(`${b.type}:${b.id}`) ? 1 : 0
           if (aChecked !== bChecked) return bChecked - aChecked
+          const mruDiff = mruScore(b) - mruScore(a)
+          if (mruDiff !== 0) return mruDiff
           return b.count - a.count || a.name.localeCompare(b.name)
         })
   } else {
@@ -85,18 +95,33 @@ export const ChipPopover = ({
     )
     candidates = trimmed
       ? ranked
-      : [...ranked].sort(
-          (a, b) =>
+      : [...ranked].sort((a, b) => {
+          const mruDiff = mruScore(b) - mruScore(a)
+          if (mruDiff !== 0) return mruDiff
+          const sameTypeDiff =
             (a.type === sourceTag.type ? 0 : 1) -
-              (b.type === sourceTag.type ? 0 : 1) ||
-            b.count - a.count ||
-            a.name.localeCompare(b.name),
-        )
+            (b.type === sourceTag.type ? 0 : 1)
+          if (sameTypeDiff !== 0) return sameTypeDiff
+          return b.count - a.count || a.name.localeCompare(b.name)
+        })
   }
 
   const visible = candidates.slice(0, 16)
   const clampedIndex =
     visible.length > 0 ? Math.min(selectedIndex, visible.length - 1) : 0
+
+  const scrollOptionIntoView = (nextIdx: number) => {
+    const list = listRef.current
+    if (!list) return
+    const el = list.querySelector(`[data-chip-option-index="${nextIdx}"]`)
+    if (!(el instanceof HTMLElement)) return
+    const top = el.offsetTop
+    const bottom = top + el.offsetHeight
+    if (top < list.scrollTop) list.scrollTop = top
+    else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight
+    }
+  }
 
   const toggleChecklistEntity = (entity: EntitySummary) => {
     const key = `${entity.type}:${entity.id}`
@@ -105,6 +130,7 @@ export const ChipPopover = ({
     else onAdd({ type: entity.type, id: entity.id, name: entity.name })
     setQuery('')
     setSelectedIndex(0)
+    setArrowNavigated(false)
     inputRef.current?.focus()
   }
 
@@ -124,8 +150,20 @@ export const ChipPopover = ({
     onAdd({ type: createType, name: trimmed })
     setQuery('')
     setSelectedIndex(0)
+    setArrowNavigated(false)
     if (sourceTag) onClose()
     else inputRef.current?.focus()
+  }
+
+  const commitSelection = () => {
+    const picked = visible[clampedIndex]
+    if (isChecklistMode) {
+      if (picked) toggleChecklistEntity(picked)
+      else if (trimmed) commitCreate('add')
+    } else {
+      if (picked) commitMove(picked)
+      else if (trimmed) commitCreate('move')
+    }
   }
 
   return (
@@ -138,22 +176,30 @@ export const ChipPopover = ({
           onClose()
         } else if (e.key === 'ArrowDown') {
           e.preventDefault()
-          setSelectedIndex((i) =>
-            Math.min(i + 1, Math.max(visible.length - 1, 0)),
+          const next = Math.min(
+            clampedIndex + 1,
+            Math.max(visible.length - 1, 0),
           )
+          setSelectedIndex(next)
+          setArrowNavigated(true)
+          scrollOptionIntoView(next)
         } else if (e.key === 'ArrowUp') {
           e.preventDefault()
-          setSelectedIndex((i) => Math.max(i - 1, 0))
+          const prev = Math.max(clampedIndex - 1, 0)
+          setSelectedIndex(prev)
+          setArrowNavigated(true)
+          scrollOptionIntoView(prev)
         } else if (e.key === 'Enter') {
           e.preventDefault()
-          const picked = visible[clampedIndex]
-          if (isChecklistMode) {
-            if (picked) toggleChecklistEntity(picked)
-            else if (trimmed) commitCreate('add')
-          } else {
-            if (picked) commitMove(picked)
-            else if (trimmed) commitCreate('move')
+          commitSelection()
+        } else if (e.key === 'Tab' && isChecklistMode) {
+          if (visible[clampedIndex] || trimmed) {
+            e.preventDefault()
+            commitSelection()
           }
+        } else if (e.key === ' ' && arrowNavigated && visible[clampedIndex]) {
+          e.preventDefault()
+          commitSelection()
         }
       }}
       style={{
@@ -176,11 +222,10 @@ export const ChipPopover = ({
         onChange={(e) => {
           setQuery(e.target.value)
           setSelectedIndex(0)
+          setArrowNavigated(false)
         }}
         placeholder={
-          sourceTag
-            ? `Move ${sourceTag.name} or add...`
-            : 'Toggle labels... (Enter, Esc when done)'
+          sourceTag ? `Move ${sourceTag.name}…` : 'Filter or add label…'
         }
         style={{
           width: '100%',
@@ -194,7 +239,10 @@ export const ChipPopover = ({
         }}
       />
 
-      <div style={{ maxHeight: 260, overflowY: 'auto', padding: '4px 0px' }}>
+      <div
+        ref={listRef}
+        style={{ maxHeight: 260, overflowY: 'auto', padding: '4px 0px' }}
+      >
         {visible.map((entity, idx) => {
           const tone = chipTone(entity.type)
           const key = `${entity.type}:${entity.id}`
@@ -205,6 +253,7 @@ export const ChipPopover = ({
               <styled.button
                 key={key}
                 type="button"
+                data-chip-option-index={idx}
                 aria-pressed={checked}
                 onMouseEnter={() => setSelectedIndex(idx)}
                 onClick={() => toggleChecklistEntity(entity)}
@@ -285,6 +334,7 @@ export const ChipPopover = ({
           return (
             <div
               key={key}
+              data-chip-option-index={idx}
               onMouseEnter={() => setSelectedIndex(idx)}
               style={{
                 display: 'flex',

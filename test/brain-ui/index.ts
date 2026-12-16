@@ -499,6 +499,97 @@ export default (async (based, t) => {
         (node) => node === null,
         'Cmd+Backspace inside Logbook permanently deleted snippet in db',
       )
+
+      // Batch 1: Tab multi-add + arrow-nav Space toggle + MRU top ordering in ChipPopover
+      const mruSnippet = await based.call('capture-snippet', {
+        body: `${run} Batch 1 MRU and Tab tagging`,
+        kind: 'thought',
+      })
+      await page.click('ClusterTabs button', 'Date')
+      await page.waitFor('SnippetRow', `${run} Batch 1 MRU and Tab tagging`)
+      await page.exec(({ select }, target) => {
+        const row = select('SnippetRow', target)[0] as HTMLElement | undefined
+        row?.click()
+      }, `${run} Batch 1 MRU and Tab tagging`)
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'l',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.waitFor('ChipPopover')
+      await page.type('ChipPopover input', `CheckTopic ${run}`)
+      await page.waitFor('ChipPopover button', `CheckTopic ${run}`)
+      await page.exec(({ select }) => {
+        const input = select('ChipPopover input')[0]
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Tab',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      // Checklist stays open and cleared after Tab; ArrowDown + Space toggles another item
+      await page.waitFor('ChipPopover')
+      const mruTopText = await page.exec(({ select }) => {
+        const first = select('ChipPopover [data-chip-option-index="0"]')[0]
+        return first?.textContent ?? ''
+      })
+      t.ok(mruTopText.includes(`CheckTopic ${run}`))
+
+      await page.exec(({ select }) => {
+        const input = select('ChipPopover input')[0]
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'ArrowDown',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.exec(({ select }) => {
+        const input = select('ChipPopover input')[0]
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: ' ',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.exec(({ select }) => {
+        const input = select('ChipPopover input')[0]
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+
+      const mruTagged = await t.until(
+        based.db
+          .query('snippet', mruSnippet.id)
+          .include('people.id', 'projects.id', 'topics.id'),
+        (n) =>
+          Boolean(
+            n &&
+            n.topics.some((tp) => tp.id === topicA.id) &&
+            n.people.length + n.projects.length + n.topics.length >= 2,
+          ),
+        'Tab and Arrow+Space both toggled tags in ChipPopover',
+      )
+      t.ok(
+        mruTagged.people.length +
+          mruTagged.projects.length +
+          mruTagged.topics.length >=
+          2,
+      )
     },
   )
 }) satisfies BasedTestFunction
