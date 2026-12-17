@@ -391,6 +391,109 @@ export default (async (based, t) => {
   )
 
   await t.test(
+    'batch capture links existing entities and leaves unknown names unresolved in the Inbox',
+    async () => {
+      const person = await based.call('upsert-entity', {
+        type: 'person',
+        name: `Batch Ada ${run}`,
+      })
+      const unknownName = `Batch Nobody ${run}`
+
+      const { results } = await based.call('capture-snippets', {
+        items: [
+          { body: `${run} batch one`, kind: 'decision', people: [person.slug] },
+          { body: `${run} batch two`, people: [unknownName] },
+          { body: `${run} batch three` },
+        ],
+      })
+
+      t.equal(results.length, 3)
+      t.equal(results[0]!.unassigned, false)
+      t.equal(results[0]!.unresolved.length, 0)
+      t.equal(results[1]!.unassigned, true)
+      t.equal(results[1]!.unresolved[0]!.ref, unknownName)
+      t.equal(results[1]!.unresolved[0]!.type, 'person')
+      t.equal(results[2]!.unassigned, true)
+
+      const created = await t.until(
+        based.db.query('snippet', results[0]!.id).include('kind', 'people.id'),
+      )
+      t.equal(created.kind, 'decision')
+      t.equal(created.people[0]?.id, person.id)
+
+      const ghost = await based.db
+        .query('person', { slug: `batch-nobody-${run}` })
+        .include('id')
+        .get()
+      t.equal(ghost, null)
+    },
+  )
+
+  await t.test(
+    'batch capture creates a missing entity only when createMissing is set',
+    async () => {
+      const name = `Batch Project ${run}`
+      const { results } = await based.call('capture-snippets', {
+        items: [{ body: `${run} batch create`, projects: [name] }],
+        createMissing: true,
+      })
+
+      t.equal(results[0]!.unassigned, false)
+      t.equal(results[0]!.unresolved.length, 0)
+      const project = await t.until(
+        based.db
+          .query('project', { slug: `batch-project-${run}` })
+          .include('name'),
+      )
+      t.equal(project.name, name)
+    },
+  )
+
+  await t.test(
+    'batch capture retries return the same ids as duplicates',
+    async () => {
+      const items = [
+        { body: `${run} retry a`, requestId: `retry-a-${run}` },
+        { body: `${run} retry b`, requestId: `retry-b-${run}` },
+        { body: `${run} retry a again`, requestId: `retry-a-${run}` },
+      ]
+      const first = await based.call('capture-snippets', { items })
+      t.equal(first.results[0]!.duplicate, false)
+      t.equal(first.results[1]!.duplicate, false)
+      t.equal(first.results[2]!.duplicate, true)
+      t.equal(first.results[2]!.id, first.results[0]!.id)
+
+      const retry = await based.call('capture-snippets', { items })
+      for (let i = 0; i < items.length; i++) {
+        t.equal(retry.results[i]!.duplicate, true)
+        t.equal(retry.results[i]!.id, first.results[i]!.id)
+      }
+    },
+  )
+
+  await t.test(
+    'a retried capture still reports labels that remain unplaced',
+    async () => {
+      const unknownName = `Retry Nobody ${run}`
+      const items = [
+        {
+          body: `${run} retry unplaced`,
+          people: [unknownName],
+          requestId: `retry-unplaced-${run}`,
+        },
+      ]
+      const first = await based.call('capture-snippets', { items })
+      t.equal(first.results[0]!.unresolved[0]!.ref, unknownName)
+
+      const retry = await based.call('capture-snippets', { items })
+      t.equal(retry.results[0]!.duplicate, true)
+      t.equal(retry.results[0]!.unassigned, true)
+      t.equal(retry.results[0]!.unresolved[0]!.ref, unknownName)
+      t.equal(retry.results[0]!.unresolved[0]!.type, 'person')
+    },
+  )
+
+  await t.test(
     'Batch 6: local semantic decision model scores k-NN vector neighbors and direct mentions without any chat LLM',
     async () => {
       const entities = [

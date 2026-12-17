@@ -7,6 +7,7 @@ const ALLOWED_FUNCTIONS = new Set([
   'snippets',
   'entities',
   'capture-snippet',
+  'capture-snippets',
   'update-snippet',
   'delete-snippet',
   'upsert-entity',

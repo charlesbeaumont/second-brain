@@ -26,7 +26,7 @@ import {
   serializeOp,
   type BrainOp,
 } from '../packages/core/oplog.js'
-import { embedSnippetInBackground } from './embeddings.js'
+import { embedSnippetsInBackground } from './embeddings.js'
 
 export const PUSH_DEBOUNCE_MS = 500
 
@@ -569,9 +569,7 @@ export const reconcileOplogIntoBased = async (
     }
   }
 
-  for (const item of toEmbed) {
-    embedSnippetInBackground(based, item.id, item.body)
-  }
+  embedSnippetsInBackground(based, toEmbed)
 
   return {
     opCount: state.opCount,

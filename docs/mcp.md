@@ -16,7 +16,18 @@ Make sure the background helper is running (`make helper-status`).
 
 ---
 
-## Connect to Claude Desktop (renders inline MCP Apps UI)
+## Connect through the plugin (recommended)
+
+The `second-brain` plugin in [`plugin/`](../plugin) starts this server from the installed app and ships the skills that use it (ADR-0018).
+
+```sh
+mise exec -- pnpm plugin:dev       # build and open Claude Code with the plugin loaded
+mise exec -- pnpm plugin:install   # bump the patch version, build dist/*.plugin, reveal it in Finder
+```
+
+Upload the revealed `.plugin` file in Claude Desktop under Customize → Plugins; it then syncs to Claude Code. Pass `minor`, `major`, or `none` to `plugin:build` to choose the bump.
+
+## Connect to Claude Desktop manually (renders inline MCP Apps UI)
 
 Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
@@ -57,7 +68,10 @@ claude mcp add second-brain -- \
 | `get_context`      | Read-only   | Proactively pull active threads, decisions, and notes for a person, project, or topic (+ optional semantic matches).                |
 | `search_brain`     | Read-only   | Hybrid keyword + Based vector search, filterable by person, project, topic, kind, status, or Inbox.                                 |
 | `list_entities`    | Read-only   | List all people, projects, and topics with live snippet counts.                                                                     |
-| `capture_snippets` | Write       | Single or **bulk** verbatim capture (`items: [...]`) with multi-label assignment (auto-creates missing entities).                   |
+| `capture_snippets` | Write       | Single or **bulk** verbatim capture in one batch call. Retry-safe `requestId`. Unknown names return as unresolved and open the assign picker; `createMissing: true` creates them. |
 | `upsert_entities`  | Write       | Create or update one or **bulk** people, projects (`work`/`personal`, `active`/`paused`/`done`), and topics.                        |
 | `update_snippet`   | Write       | Edit body, switch kind, resolve/reopen radar thread, or `add`/`remove`/`move` tags (also called directly by the inline MCP App UI). |
+| `update_snippets`  | Write       | Bulk labels, kind, thread status, and archive. Unknown names are skipped unless `createMissing: true`.                              |
 | `delete_snippet`   | Destructive | Delete a snippet by ID (explicit request only).                                                                                     |
+
+Read tools and writes accept `format: 'text'` for hosts that cannot render the widget. `search_brain` also takes `since` (ISO date) and `includeArchived`.
