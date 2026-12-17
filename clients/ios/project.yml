@@ -10,8 +10,8 @@ settings:
     SWIFT_VERSION: '6.0'
     SWIFT_STRICT_CONCURRENCY: complete
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: '0.2.0'
-    CURRENT_PROJECT_VERSION: '2'
+    MARKETING_VERSION: '0.3.0'
+    CURRENT_PROJECT_VERSION: '3'
     DEVELOPMENT_TEAM: ''
 
 targets:
@@ -44,6 +44,10 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.charlesbeaumont.second-brain.sync
         CFBundleURLTypes:
           - CFBundleURLName: com.charlesbeaumont.second-brain
             CFBundleURLSchemes:

@@ -1,4 +1,4 @@
-# ADR-0016: Batch capture over MCP and a shareable Second Brain plugin
+# ADR-0018: Batch capture over MCP and a shareable Second Brain plugin
 
 - **Status:** Accepted
 - **Date:** 2026-12-13

@@ -10,6 +10,7 @@ struct AssignSheet: View {
   @State private var loadedInitialBody = false
   @State private var query = ""
   @State private var createType: EntityType = .project
+  @State private var frozenEntityIds: [String] = []
 
   private var snippet: BrainSnippet? {
     model.snippets.first { $0.uuid == snippetId }
@@ -163,6 +164,23 @@ struct AssignSheet: View {
             draftBody = snippet.body
             loadedInitialBody = true
           }
+          if frozenEntityIds.isEmpty {
+            let attached = Set(snippet.tags.map(\.id))
+            let mru = model.mruTags
+            frozenEntityIds = model.entities
+              .filter { !$0.isArchived || attached.contains($0.id) }
+              .sorted { a, b in
+                let aAtt = attached.contains(a.id) ? 1 : 0
+                let bAtt = attached.contains(b.id) ? 1 : 0
+                if aAtt != bAtt { return aAtt > bAtt }
+                let aMru = mru[a.id] ?? 0
+                let bMru = mru[b.id] ?? 0
+                if aMru != bMru { return aMru > bMru }
+                if a.snippetCount != b.snippetCount { return a.snippetCount > b.snippetCount }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+              }
+              .map(\.id)
+          }
         }
         .onDisappear {
           if let current = self.snippet {
@@ -178,11 +196,18 @@ struct AssignSheet: View {
     if !q.isEmpty {
       return model.entities.filter { $0.name.lowercased().contains(q) || $0.slug.contains(q) }
     }
-    return model.entities.sorted { a, b in
-      let aOn = snippet.tags.contains(a.tagRef) ? 1 : 0
-      let bOn = snippet.tags.contains(b.tagRef) ? 1 : 0
-      if aOn != bOn { return aOn > bOn }
-      return a.snippetCount > b.snippetCount
+    let byId = Dictionary(uniqueKeysWithValues: model.entities.map { ($0.id, $0) })
+    var ordered: [BrainEntity] = []
+    var seen = Set<String>()
+    for id in frozenEntityIds {
+      if let entity = byId[id] {
+        ordered.append(entity)
+        seen.insert(id)
+      }
     }
+    for entity in model.entities where !entity.isArchived && !seen.contains(entity.id) {
+      ordered.append(entity)
+    }
+    return ordered
   }
 }

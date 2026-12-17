@@ -18,7 +18,7 @@ Make sure the background helper is running (`make helper-status`).
 
 ## Connect through the plugin (recommended)
 
-The `second-brain` plugin in [`plugin/`](../plugin) starts this server from the installed app and ships the skills that use it (ADR-0016).
+The `second-brain` plugin in [`plugin/`](../plugin) starts this server from the installed app and ships the skills that use it (ADR-0018).
 
 ```sh
 mise exec -- pnpm plugin:dev       # build and open Claude Code with the plugin loaded

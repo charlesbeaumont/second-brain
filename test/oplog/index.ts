@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BasedTestFunction } from '@based'
 import {
+  compactCloudLog,
   syncWithCloud,
   verifyCloudConnection,
 } from '../../functions/cloud-sync.js'
@@ -20,6 +21,7 @@ import {
 } from '../../functions/crypto.js'
 import { getDeviceId, shardFilename } from '../../functions/oplog-io.js'
 import {
+  compactBrainStateToOps,
   deviceIdFromFilename,
   parseJsonlOps,
   reduceOps,
@@ -37,13 +39,18 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
   }
   const rows: Row[] = []
   const seen = new Set<string>()
+  const devices = new Map<string, { lastSeq: number; updatedAt: number }>()
+  let nextSeq = 1
 
   const insert = (op: Omit<Row, 'seq'>): boolean => {
     if (seen.has(op.id)) return false
     seen.add(op.id)
-    rows.push({ seq: rows.length + 1, ...op })
+    rows.push({ seq: nextSeq++, ...op })
     return true
   }
+
+  const latestSeqOf = (): number =>
+    rows.length > 0 ? rows[rows.length - 1]!.seq : 0
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.toString())
@@ -58,7 +65,15 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
 
     if (method === 'GET' && url.pathname === '/health') {
       return new Response(
-        JSON.stringify({ ok: true, latestSeq: rows.length }),
+        JSON.stringify({
+          ok: true,
+          latestSeq: latestSeqOf(),
+          opCount: rows.length,
+          devices: Array.from(devices.entries()).map(([dev, meta]) => ({
+            dev,
+            ...meta,
+          })),
+        }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }
@@ -66,11 +81,19 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
     if (method === 'GET' && url.pathname === '/ops') {
       const since = Number(url.searchParams.get('since') ?? '0')
       const limit = Number(url.searchParams.get('limit') ?? '2000')
+      const dev = url.searchParams.get('dev')?.trim() ?? ''
       const matching = rows.filter((r) => r.seq > since)
       const hasMore = matching.length > limit
       const slice = hasMore ? matching.slice(0, limit) : matching
       const latestSeq =
-        slice.length > 0 ? slice[slice.length - 1]!.seq : rows.length
+        slice.length > 0 ? slice[slice.length - 1]!.seq : latestSeqOf()
+      if (dev && !hasMore) {
+        const prev = devices.get(dev)?.lastSeq ?? 0
+        devices.set(dev, {
+          lastSeq: Math.max(prev, latestSeq),
+          updatedAt: Date.now(),
+        })
+      }
       return new Response(JSON.stringify({ ops: slice, latestSeq, hasMore }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -86,7 +109,48 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
         if (insert(op)) inserted++
       }
       return new Response(
-        JSON.stringify({ latestSeq: rows.length, inserted }),
+        JSON.stringify({ latestSeq: latestSeqOf(), inserted }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+
+    if (method === 'POST' && url.pathname === '/compact') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        beforeSeq: number
+        ops: Array<Omit<Row, 'seq'>>
+        force?: boolean
+      }
+      if (!body.force) {
+        const lagging = Array.from(devices.entries())
+          .filter(([, meta]) => meta.lastSeq < body.beforeSeq)
+          .map(([dev, meta]) => ({ dev, ...meta }))
+        if (lagging.length > 0) {
+          return new Response(
+            JSON.stringify({
+              error: 'Devices behind watermark',
+              laggingDevices: lagging,
+            }),
+            { status: 409, headers: { 'content-type': 'application/json' } },
+          )
+        }
+      }
+      const kept = rows.filter((r) => r.seq > body.beforeSeq)
+      const removed = rows.length - kept.length
+      rows.length = 0
+      for (const r of kept) rows.push(r)
+      let inserted = 0
+      for (const op of body.ops ?? []) {
+        if (insert(op)) inserted++
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          compactedBeforeSeq: body.beforeSeq,
+          removed,
+          inserted,
+          latestSeq: latestSeqOf(),
+          opCount: rows.length,
+        }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }
@@ -94,7 +158,7 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
     return new Response('not found', { status: 404 })
   }
 
-  return { rows, insert, fetchImpl }
+  return { rows, devices, insert, fetchImpl }
 }
 
 export default (async (based, t) => {
@@ -479,6 +543,263 @@ export default (async (based, t) => {
       } finally {
         if (prevSyncDir === undefined) delete process.env.SECOND_BRAIN_SYNC_DIR
         else process.env.SECOND_BRAIN_SYNC_DIR = prevSyncDir
+        if (prevDev === undefined) delete process.env.SECOND_BRAIN_DEVICE_ID
+        else process.env.SECOND_BRAIN_DEVICE_ID = prevDev
+        rmSync(dirA, { recursive: true, force: true })
+        rmSync(dirB, { recursive: true, force: true })
+      }
+    },
+  )
+
+  await t.test(
+    'topic scope and entity archivedAt (archive & restore) round-trip cleanly through v2 JSONL and reduceOps',
+    async () => {
+      const ops: BrainOp[] = [
+        {
+          id: 'ent-sc-1',
+          ts: 1781639000000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'personal',
+        },
+        {
+          id: 'ent-ar-1',
+          ts: 1781639001000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'personal',
+          archivedAt: 1781639001000,
+        },
+        {
+          id: 'ent-ar-2',
+          ts: 1781639002000,
+          dev: 'mac-b',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'work',
+          archivedAt: null,
+        },
+      ]
+
+      const wire = ops.map(serializeOp).join('\n')
+      const parsed = parseJsonlOps(wire, 'mac-a')
+      t.equal(parsed.length, 3)
+
+      const archivedState = reduceOps(parsed.slice(0, 2))
+      const archivedTopic = archivedState.entities.find(
+        (e) => e.slug === 'home-renovation',
+      )
+      t.equal(archivedTopic?.scope, 'personal')
+      t.equal(archivedTopic?.archivedAt, 1781639001000)
+
+      const restoredState = reduceOps(parsed)
+      const restoredTopic = restoredState.entities.find(
+        (e) => e.slug === 'home-renovation',
+      )
+      t.equal(restoredTopic?.scope, 'work')
+      t.equal(restoredTopic?.archivedAt, null)
+    },
+  )
+
+  await t.test(
+    'Batch 5: pref.set syncs settings, compactBrainStateToOps preserves exact state, and POST /compact enforces device watermarks',
+    async () => {
+      const rawOps: BrainOp[] = [
+        {
+          id: 'c1',
+          ts: 1000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'project',
+          slug: 'atlas',
+          name: 'Atlas Old',
+        },
+        {
+          id: 'c2',
+          ts: 2000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'project',
+          slug: 'atlas',
+          name: 'Atlas Final',
+          scope: 'personal',
+        },
+        {
+          id: 'c3',
+          ts: 3000,
+          dev: 'mac-a',
+          op: 'snippet.create',
+          uuid: 'u-live',
+          body: 'v1',
+          kind: 'thought',
+          createdAt: 3000,
+        },
+        {
+          id: 'c4',
+          ts: 4000,
+          dev: 'mac-a',
+          op: 'snippet.setBody',
+          uuid: 'u-live',
+          body: 'v2 final',
+        },
+        {
+          id: 'c5',
+          ts: 4500,
+          dev: 'mac-a',
+          op: 'snippet.addTag',
+          uuid: 'u-live',
+          entityType: 'project',
+          slug: 'atlas',
+        },
+        {
+          id: 'c6',
+          ts: 5000,
+          dev: 'mac-a',
+          op: 'snippet.create',
+          uuid: 'u-del',
+          body: 'ephemeral',
+          kind: 'thought',
+          createdAt: 5000,
+        },
+        {
+          id: 'c7',
+          ts: 5500,
+          dev: 'mac-a',
+          op: 'snippet.delete',
+          uuid: 'u-del',
+        },
+        {
+          id: 'c8',
+          ts: 6000,
+          dev: 'mac-a',
+          op: 'pref.set',
+          key: 'theme',
+          value: {
+            mode: 'system',
+            lightName: 'Washi Bengara',
+            darkName: 'Kanagawa Wave',
+          },
+        },
+      ]
+
+      const before = reduceOps(rawOps)
+      const compactedOps = compactBrainStateToOps(before, 7000, 'mac-a')
+      t.equal(compactedOps.length, 3) // 1 entity + 1 live snippet + 1 pref (down from 8 ops!)
+
+      const roundTripped = parseJsonlOps(
+        compactedOps.map(serializeOp).join('\n'),
+        'mac-a',
+      )
+      const after = reduceOps(roundTripped)
+      t.equal(after.entities.length, 1)
+      t.equal(after.entities[0]?.name, 'Atlas Final')
+      t.equal(after.entities[0]?.scope, 'personal')
+      t.equal(after.snippets.length, 1)
+      t.equal(after.snippets[0]?.body, 'v2 final')
+      t.equal(after.snippets[0]?.tags[0]?.[1], 'atlas')
+      t.equal(
+        (after.prefs.theme as { lightName?: string })?.lightName,
+        'Washi Bengara',
+      )
+
+      // End-to-end watermark-guarded compaction over mock D1
+      const dirA = mkdtempSync(join(tmpdir(), 'sb-compact-a-'))
+      const dirB = mkdtempSync(join(tmpdir(), 'sb-compact-b-'))
+      const prevDev = process.env.SECOND_BRAIN_DEVICE_ID
+      try {
+        const mockD1 = makeMockCloudflareD1Fetch('compact-tok')
+        const cfg = {
+          url: 'https://sync.example.workers.dev',
+          token: 'compact-tok',
+        }
+
+        // Write pref via sync-oplog pref-set on device A and push
+        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-a'
+        const prefRes = await based.call('sync-oplog', {
+          action: 'pref-set',
+          syncDir: dirA,
+          prefKey: 'theme',
+          prefValue: {
+            mode: 'system',
+            lightName: 'Kyoto Matcha',
+            darkName: 'Tokyo Night',
+          },
+        })
+        t.equal(
+          (prefRes.prefs?.theme as { lightName?: string })?.lightName,
+          'Kyoto Matcha',
+        )
+        await syncWithCloud({
+          syncDir: dirA,
+          config: cfg,
+          fetchImpl: mockD1.fetchImpl,
+        })
+
+        // Device B pulls seq 1 (records watermark at seq 1)
+        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-b'
+        await syncWithCloud({
+          syncDir: dirB,
+          config: cfg,
+          fetchImpl: mockD1.fetchImpl,
+        })
+
+        // Device A writes a second op (advances D1 to seq 2 while device B is still at seq 1)
+        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-a'
+        await based.call('sync-oplog', {
+          action: 'pref-set',
+          syncDir: dirA,
+          prefKey: 'theme',
+          prefValue: {
+            mode: 'system',
+            lightName: 'Washi Bengara',
+            darkName: 'Kanagawa Wave',
+          },
+        })
+        await syncWithCloud({
+          syncDir: dirA,
+          config: cfg,
+          fetchImpl: mockD1.fetchImpl,
+        })
+
+        // Compact WITHOUT force must fail 409 because mac-b is still behind watermark
+        let blocked = false
+        try {
+          await compactCloudLog({
+            syncDir: dirA,
+            config: cfg,
+            fetchImpl: mockD1.fetchImpl,
+          })
+        } catch (err) {
+          blocked = err instanceof Error && err.message.includes('409')
+        }
+        t.equal(blocked, true)
+
+        // Once mac-b catches up, compaction succeeds and shrinks D1 to 1 op!
+        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-b'
+        await syncWithCloud({
+          syncDir: dirB,
+          config: cfg,
+          fetchImpl: mockD1.fetchImpl,
+        })
+
+        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-a'
+        const compacted = await compactCloudLog({
+          syncDir: dirA,
+          config: cfg,
+          fetchImpl: mockD1.fetchImpl,
+        })
+        t.equal(compacted.ok, true)
+        t.equal(compacted.opCount, 1)
+        t.equal(compacted.removed, 2)
+      } finally {
         if (prevDev === undefined) delete process.env.SECOND_BRAIN_DEVICE_ID
         else process.env.SECOND_BRAIN_DEVICE_ID = prevDev
         rmSync(dirA, { recursive: true, force: true })

@@ -220,10 +220,11 @@ final class SyncStore: @unchecked Sendable {
     var since = fullPull ? 0 : state.lastPulledSeq
     var latestSeq = state.lastPulledSeq
 
-    // 1. Pull only new ops since `lastPulledSeq`
+    // 1. Pull only new ops since `lastPulledSeq` (recording device watermark on D1)
+    let encodedDev = deviceId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? deviceId
     var hasMore = true
     while hasMore {
-      guard let url = URL(string: "\(baseUrl)/ops?since=\(since)&limit=2000") else {
+      guard let url = URL(string: "\(baseUrl)/ops?since=\(since)&limit=2000&dev=\(encodedDev)") else {
         throw URLError(.badURL)
       }
       var req = URLRequest(url: url)

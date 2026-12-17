@@ -1,5 +1,6 @@
 import type { BasedTestFunction } from '@based'
 import { BasedClient } from '@based/sdk/client'
+import { scoreSuggestedTags } from '../../functions/suggest-tags/index.js'
 
 export default (async (based, t) => {
   const run = `r${Date.now()}`
@@ -195,6 +196,47 @@ export default (async (based, t) => {
       await based.call('delete-snippet', { id: created.id })
       const gone = await based.db.query('snippet', created.id).get()
       t.equal(gone, null)
+
+      // archive-exclusive deletes the entity, archives exclusive snippets, and keeps shared snippets active
+      const doomedTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `DoomedTopic ${run}`,
+      })
+      const keepTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `KeepTopic ${run}`,
+      })
+      const exclusiveSnippet = await based.call('capture-snippet', {
+        body: `${run} Only tagged with DoomedTopic`,
+        topics: [doomedTopic.id],
+      })
+      const sharedSnippet = await based.call('capture-snippet', {
+        body: `${run} Tagged with DoomedTopic and KeepTopic`,
+        topics: [doomedTopic.id, keepTopic.id],
+      })
+
+      const delRes = await based.call('delete-entity', {
+        type: 'topic',
+        id: doomedTopic.id,
+        mode: 'archive-exclusive',
+      })
+      t.equal(delRes.archivedCount, 1)
+
+      const exclAfter = await t.until(
+        based.db
+          .query('snippet', exclusiveSnippet.id)
+          .include('archivedAt', 'unassigned'),
+        (n) => typeof n?.archivedAt === 'number' && n.archivedAt > 0,
+      )
+      t.equal(exclAfter.unassigned, true)
+
+      const sharedAfter = await based.db
+        .query('snippet', sharedSnippet.id)
+        .include('archivedAt', 'unassigned', 'topics.id')
+        .get()
+      t.equal(Boolean(sharedAfter?.archivedAt), false)
+      t.equal(sharedAfter?.unassigned, false)
+      t.equal(sharedAfter?.topics.length, 1)
     },
   )
 
@@ -448,6 +490,65 @@ export default (async (based, t) => {
       t.equal(retry.results[0]!.unassigned, true)
       t.equal(retry.results[0]!.unresolved[0]!.ref, unknownName)
       t.equal(retry.results[0]!.unresolved[0]!.type, 'person')
+    },
+  )
+
+  await t.test(
+    'Batch 6: local semantic decision model scores k-NN vector neighbors and direct mentions without any chat LLM',
+    async () => {
+      const entities = [
+        {
+          key: 'person:nora',
+          type: 'person' as const,
+          id: 1,
+          name: 'Nora de Vries',
+          slug: 'nora',
+        },
+        {
+          key: 'project:atlas',
+          type: 'project' as const,
+          id: 2,
+          name: 'Atlas',
+          slug: 'atlas',
+        },
+        {
+          key: 'topic:pricing',
+          type: 'topic' as const,
+          id: 3,
+          name: 'Pricing',
+          slug: 'pricing',
+        },
+      ]
+
+      const scored = scoreSuggestedTags({
+        body: 'Sync with Nora on quarterly renewal numbers',
+        entities,
+        neighbors: [
+          { similarity: 0.84, tagKeys: ['project:atlas', 'topic:pricing'] },
+          { similarity: 0.78, tagKeys: ['project:atlas'] },
+          { similarity: 0.31, tagKeys: ['topic:pricing'] },
+        ],
+        excludeKeys: new Set<string>(),
+      })
+      t.deepEqual(
+        scored.map((s) => `${s.type}:${s.slug}`),
+        ['project:atlas', 'topic:pricing', 'person:nora'],
+      )
+
+      const excluded = scoreSuggestedTags({
+        body: 'Sync with Nora on Atlas',
+        entities,
+        neighbors: [{ similarity: 0.85, tagKeys: ['project:atlas'] }],
+        excludeKeys: new Set(['project:atlas']),
+      })
+      t.deepEqual(
+        excluded.map((s) => `${s.type}:${s.slug}`),
+        ['person:nora'],
+      )
+
+      const shortRes = await based.call('suggest-tags', { body: 'hi' })
+      t.deepEqual(shortRes.suggestions, [])
+      t.equal(shortRes.neighborCount, 0)
     },
   )
 }) satisfies BasedTestFunction

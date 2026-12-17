@@ -17,6 +17,7 @@ import { parseInlineMarkdown } from '../../packages/core/markdown.js'
 import { ChipButton, chipTone } from './Chip.js'
 import { ChipPopover } from './ChipPopover.js'
 import { KindPopover } from './KindPopover.js'
+import type { MruTagMap } from './mru-store.js'
 
 const formatShortDate = (ts: number | null | undefined): string => {
   if (!ts) return ''
@@ -175,11 +176,13 @@ export type ActivePopover =
 export type SnippetRowProps = {
   snippet: SnippetView
   focused: boolean
+  leaving?: boolean
   scrollMarginTop: number
   findQuery: string
   semanticScore?: number
   hiddenClusterEntity?: { type: EntityType; id: number }
   allEntities: EntitySummary[]
+  mruTags: MruTagMap
   activePopover: ActivePopover
   onFocus: () => void
   onPointerMove: (x: number, y: number) => void
@@ -203,11 +206,13 @@ export type SnippetRowProps = {
 export const SnippetRow = ({
   snippet,
   focused,
+  leaving = false,
   scrollMarginTop,
   findQuery,
   semanticScore,
   hiddenClusterEntity,
   allEntities,
+  mruTags,
   activePopover,
   onFocus,
   onPointerMove,
@@ -287,6 +292,7 @@ export const SnippetRow = ({
   return (
     <div
       data-snippet-id={snippet.id}
+      data-leaving={leaving ? 'true' : undefined}
       onClick={onFocus}
       onMouseMove={(e) => onPointerMove(e.clientX, e.clientY)}
       style={{
@@ -301,6 +307,9 @@ export const SnippetRow = ({
         scrollMarginTop,
         scrollMarginBottom: 64,
         background: focused ? 'var(--surface-hover)' : 'transparent',
+        boxShadow: leaving ? 'inset 2px 0 0 var(--border-strong)' : undefined,
+        opacity: leaving ? 0.56 : 1,
+        transition: 'opacity 140ms ease',
       }}
     >
       <div
@@ -430,7 +439,6 @@ export const SnippetRow = ({
 
       <div
         style={{
-          position: 'relative',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'flex-end',
@@ -525,33 +533,36 @@ export const SnippetRow = ({
             {formatShortDate(snippet.createdAt)}
           </span>
         ) : null}
-
-        {chipPopoverOpen && (
-          <ChipPopover
-            sourceTag={activePopover.tag}
-            currentTags={allTags}
-            allEntities={allEntities}
-            onMove={onMoveTag}
-            onAdd={onAddTag}
-            onRemove={onRemoveTag}
-            onFilter={onFilterTag}
-            onClose={onClosePopover}
-          />
-        )}
-
-        {metaPopoverOpen && (
-          <KindPopover
-            kind={snippet.kind}
-            status={snippet.status}
-            archived={Boolean(snippet.archivedAt)}
-            onChangeKind={onChangeKind}
-            onToggleThread={onToggleThread}
-            onToggleArchive={onToggleArchive}
-            onDelete={onDelete}
-            onClose={onClosePopover}
-          />
-        )}
       </div>
+
+      {chipPopoverOpen && (
+        <ChipPopover
+          sourceTag={activePopover.tag}
+          snippetId={snippet.id}
+          snippetBody={snippet.body}
+          currentTags={allTags}
+          allEntities={allEntities}
+          mruTags={mruTags}
+          onMove={onMoveTag}
+          onAdd={onAddTag}
+          onRemove={onRemoveTag}
+          onFilter={onFilterTag}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {metaPopoverOpen && (
+        <KindPopover
+          kind={snippet.kind}
+          status={snippet.status}
+          archived={Boolean(snippet.archivedAt)}
+          onChangeKind={onChangeKind}
+          onToggleThread={onToggleThread}
+          onToggleArchive={onToggleArchive}
+          onDelete={onDelete}
+          onClose={onClosePopover}
+        />
+      )}
     </div>
   )
 }

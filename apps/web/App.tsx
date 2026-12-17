@@ -29,11 +29,18 @@ import { CapturePopover, type DraftTag } from './CapturePopover.js'
 import { ClusterTabs, SearchBar } from './FilterHeader.js'
 import { EntityPickerView } from './EntityPickerView.js'
 import { ManagePopover } from './ManagePopover.js'
+import {
+  loadMruTags,
+  mruTagKey,
+  recordMruTags,
+  type MruTagMap,
+} from './mru-store.js'
 import { ShortcutsPopover } from './ShortcutsPopover.js'
 import { SnippetRow, type ActivePopover } from './SnippetRow.js'
 import {
   applyThemeToDocument,
   loadThemePreference,
+  parseThemePreference,
   resolveActiveTheme,
   saveThemePreference,
   type ThemePreference,
@@ -128,6 +135,20 @@ const handleWindowBorderMouseDown = (event: MouseEvent<HTMLElement>) => {
   }
 }
 
+const scrollElementIntoSafeViewport = (
+  el: HTMLElement,
+  topClearance: number,
+  bottomClearance: number,
+) => {
+  const rect = el.getBoundingClientRect()
+  const safeBottom = window.innerHeight - bottomClearance
+  if (rect.top < topClearance) {
+    window.scrollTo(0, Math.max(0, window.scrollY + (rect.top - topClearance)))
+  } else if (rect.bottom > safeBottom) {
+    window.scrollTo(0, Math.max(0, window.scrollY + (rect.bottom - safeBottom)))
+  }
+}
+
 const isEditableElement = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName
@@ -161,6 +182,7 @@ export const BrainApp = () => {
   const [pinnedThreadStatus, setPinnedThreadStatus] = useState<
     Record<number, ThreadStatus>
   >({})
+  const [retainedIds, setRetainedIds] = useState<number[]>([])
   const [activePopover, setActivePopover] = useState<ActivePopover>(null)
   const [optimistic, setOptimistic] = useState<Record<number, OptimisticPatch>>(
     {},
@@ -185,12 +207,14 @@ export const BrainApp = () => {
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
   const keyboardNavRef = useRef(false)
   const optimisticSeqRef = useRef<Record<number, number>>({})
+  const settledSeqRef = useRef<Record<number, number>>({})
   const lastFocusSyncRef = useRef(0)
   const syncingRef = useRef(false)
 
   const [themePref, setThemePref] = useState<ThemePreference>(() =>
     loadThemePreference(),
   )
+  const [mruTags, setMruTags] = useState<MruTagMap>(() => loadMruTags())
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -216,9 +240,24 @@ export const BrainApp = () => {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
+  const applySyncedPrefs = (prefs: Record<string, unknown> | undefined) => {
+    if (!prefs || !('theme' in prefs)) return
+    const parsed = parseThemePreference(prefs.theme)
+    if (!parsed) return
+    setThemePref(parsed)
+    saveThemePreference(parsed)
+  }
+
   const updateThemePreference = (next: ThemePreference) => {
     setThemePref(next)
     saveThemePreference(next)
+    void client
+      .call('sync-oplog', {
+        action: 'pref-set',
+        prefKey: 'theme',
+        prefValue: next,
+      })
+      .catch(() => {})
   }
 
   const triggerSync = (force: boolean) => {
@@ -232,6 +271,11 @@ export const BrainApp = () => {
       .call('sync-oplog', { action: 'sync' })
       .then((res) => {
         setSyncError(null)
+        applySyncedPrefs(
+          'prefs' in res
+            ? (res.prefs as Record<string, unknown> | undefined)
+            : undefined,
+        )
         setSyncStatus({
           enabled: res.enabled,
           cloudUrl: res.cloudUrl,
@@ -307,6 +351,27 @@ export const BrainApp = () => {
     return () => observer.disconnect()
   }, [selectedEntity, pinnedTags.length])
 
+  // Clear settled optimistic patches ONLY after Based's live query delivers fresh data
+  // (prevents select -> deselect -> select flicker between RPC resolve and WS push).
+  useEffect(() => {
+    if (!data?.snippets) return
+    setOptimistic((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const idStr of Object.keys(prev)) {
+        const id = Number(idStr)
+        if (
+          settledSeqRef.current[id] !== undefined &&
+          settledSeqRef.current[id] === optimisticSeqRef.current[id]
+        ) {
+          delete next[id]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [data?.snippets])
+
   const serverSnippets: SnippetView[] = (data?.snippets ?? []).map((s) => ({
     id: s.id,
     body: s.body,
@@ -338,6 +403,7 @@ export const BrainApp = () => {
         name: p.name,
         slug: p.slug,
         role: p.role,
+        archivedAt: p.archivedAt || null,
         updatedAt: p.updatedAt,
         count: p.snippets.count,
       })
@@ -351,6 +417,7 @@ export const BrainApp = () => {
         scope: p.scope,
         status: p.status,
         description: p.description,
+        archivedAt: p.archivedAt || null,
         updatedAt: p.updatedAt,
         count: p.snippets.count,
       })
@@ -361,7 +428,9 @@ export const BrainApp = () => {
         type: 'topic',
         name: t.name,
         slug: t.slug,
+        scope: t.scope,
         description: t.description,
+        archivedAt: t.archivedAt || null,
         updatedAt: t.updatedAt,
         count: t.snippets.count,
       })
@@ -432,11 +501,14 @@ export const BrainApp = () => {
       ? buildEntityDirectory(allEntities, snippets, entityMode, searchQuery)
       : []
 
+  const retainedIdSet = new Set(retainedIds)
+
   const filtered = filterSnippets(snippets, {
     clusterMode,
     searchQuery,
     pinnedTags,
     selectedEntity,
+    retainedIds: retainedIdSet,
   })
 
   const applyDateWindow =
@@ -490,6 +562,7 @@ export const BrainApp = () => {
         selectedEntity ? 'date' : clusterMode,
         now,
         pinnedThreadMap,
+        retainedIdSet,
       )
 
   const orderedVisibleIds: number[] = []
@@ -520,7 +593,12 @@ export const BrainApp = () => {
     setFocusedDirectoryIndex(0)
     setConfirmEmptyLogbook(false)
     setPinnedThreadStatus({})
+    setRetainedIds([])
     if (mode === 'date') setDaysVisible(30)
+  }
+
+  const retainInCurrentView = (id: number) => {
+    setRetainedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }
 
   const getDirectoryColumns = (): number => {
@@ -537,7 +615,11 @@ export const BrainApp = () => {
     setFocusedDirectoryIndex(nextIdx)
     requestAnimationFrame(() => {
       const el = document.querySelector(`[data-directory-index="${nextIdx}"]`)
-      if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' })
+      if (el instanceof HTMLElement) {
+        const headerBottom =
+          headerRef.current?.getBoundingClientRect().bottom ?? headerHeight
+        scrollElementIntoSafeViewport(el, headerBottom + 16, 60)
+      }
     })
   }
 
@@ -552,12 +634,16 @@ export const BrainApp = () => {
   const focusRowByKeyboard = (nextId: number) => {
     keyboardNavRef.current = true
     setFocusedId(nextId)
-    requestAnimationFrame(() => {
+    const scrollToEl = () => {
       const el = document.querySelector(`[data-snippet-id="${nextId}"]`)
       if (el instanceof HTMLElement) {
-        el.scrollIntoView({ block: 'nearest' })
+        const headerBottom =
+          headerRef.current?.getBoundingClientRect().bottom ?? headerHeight
+        scrollElementIntoSafeViewport(el, headerBottom + 56, 60)
       }
-    })
+    }
+    scrollToEl()
+    requestAnimationFrame(scrollToEl)
   }
 
   const handleRowPointerMove = (snippetId: number, x: number, y: number) => {
@@ -591,8 +677,14 @@ export const BrainApp = () => {
     }))
     void client
       .call('update-snippet', callPayload as never)
-      .catch((err) => console.warn('update-snippet failed', err))
-      .finally(() => clearOptimistic(snippet.id, seq))
+      .then(() => {
+        settledSeqRef.current[snippet.id] = seq
+        setTimeout(() => clearOptimistic(snippet.id, seq), 2500)
+      })
+      .catch((err) => {
+        console.warn('update-snippet failed', err)
+        clearOptimistic(snippet.id, seq)
+      })
   }
 
   const toggleThread = (snippet: SnippetView) => {
@@ -601,6 +693,9 @@ export const BrainApp = () => {
     setPinnedThreadStatus((prev) =>
       snippet.id in prev ? prev : { ...prev, [snippet.id]: snippet.status },
     )
+    if (clusterMode === 'thread' && nextStatus === 'resolved') {
+      retainInCurrentView(snippet.id)
+    }
     runSnippetUpdate(
       snippet,
       {
@@ -616,6 +711,12 @@ export const BrainApp = () => {
     from: EntityTag,
     to: { type: EntityType; id?: number; name?: string },
   ) => {
+    if (to.id) {
+      setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
+    }
+    if (clusterMode === 'inbox' && snippet.unassigned) {
+      retainInCurrentView(snippet.id)
+    }
     runSnippetUpdate(snippet, applyTagChange(snippet, { move: { from, to } }), {
       id: snippet.id,
       move: {
@@ -629,6 +730,12 @@ export const BrainApp = () => {
     snippet: SnippetView,
     to: { type: EntityType; id?: number; name?: string },
   ) => {
+    if (to.id) {
+      setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
+    }
+    if (clusterMode === 'inbox' && snippet.unassigned) {
+      retainInCurrentView(snippet.id)
+    }
     runSnippetUpdate(snippet, applyTagChange(snippet, { add: to }), {
       id: snippet.id,
       add: { type: to.type, ...(to.id ? { id: to.id } : { name: to.name }) },
@@ -676,6 +783,12 @@ export const BrainApp = () => {
     kind: SnippetKind
     tags: DraftTag[]
   }) => {
+    const usedKeys = draft.tags
+      .filter((t) => typeof t.id === 'number')
+      .map((t) => mruTagKey(t.type, t.id!))
+    if (usedKeys.length > 0) {
+      setMruTags((prev) => recordMruTags(prev, usedKeys))
+    }
     void client
       .call('capture-snippet', {
         body: draft.body,
@@ -693,15 +806,21 @@ export const BrainApp = () => {
     id?: number
     name: string
     role?: string | null
+    description?: string | null
     scope?: ProjectScope
     status?: ProjectStatus
+    archived?: boolean
   }) => {
     void client
       .call('upsert-entity', payload)
       .catch((err) => console.warn('upsert-entity failed', err))
   }
 
-  const deleteEntity = (type: EntityType, id: number) => {
+  const deleteEntity = (
+    type: EntityType,
+    id: number,
+    mode: 'detach' | 'archive-exclusive' = 'detach',
+  ) => {
     setPinnedTags((prev) =>
       prev.filter((t) => !(t.type === type && t.id === id)),
     )
@@ -713,7 +832,7 @@ export const BrainApp = () => {
       setSelectedEntity(null)
     }
     void client
-      .call('delete-entity', { type, id })
+      .call('delete-entity', { type, id, mode })
       .catch((err) => console.warn('delete-entity failed', err))
   }
 
@@ -815,8 +934,14 @@ export const BrainApp = () => {
 
       if (event.key === '/') {
         event.preventDefault()
+        searchInputRef.current?.focus()
+        return
+      }
+
+      if (event.key === '#') {
+        event.preventDefault()
         setRawQuery((prev) =>
-          prev.endsWith('/') ? prev : prev ? `${prev} /` : '/',
+          prev.endsWith('#') ? prev : prev ? `${prev} #` : '#',
         )
         searchInputRef.current?.focus()
         return
@@ -863,6 +988,19 @@ export const BrainApp = () => {
           event.preventDefault()
           const cols = getDirectoryColumns()
           focusDirectoryByKeyboard(Math.max(clamped - cols, 0))
+          return
+        }
+        if (event.key === 'a') {
+          const item = directoryItems[clamped]
+          if (item) {
+            event.preventDefault()
+            upsertEntity({
+              type: item.type,
+              id: item.id,
+              name: item.name,
+              archived: !item.archivedAt,
+            })
+          }
           return
         }
         if (event.key === 'Enter') {
@@ -1318,76 +1456,88 @@ export const BrainApp = () => {
                   </styled.button>
 
                   <div style={{ paddingTop: 4 }}>
-                    {group.items.map((snippet) => (
-                      <SnippetRow
-                        key={`${group.key}:${snippet.id}`}
-                        snippet={snippet}
-                        focused={focusedId === snippet.id}
-                        scrollMarginTop={headerHeight + 48}
-                        findQuery={searchQuery}
-                        semanticScore={semanticScoreById.get(snippet.id)}
-                        hiddenClusterEntity={
-                          selectedEntity
-                            ? {
-                                type: selectedEntity.type,
-                                id: selectedEntity.id,
-                              }
-                            : group.entityType && group.entityId
-                              ? { type: group.entityType, id: group.entityId }
-                              : undefined
-                        }
-                        allEntities={allEntities}
-                        activePopover={activePopover}
-                        onFocus={() => setFocusedId(snippet.id)}
-                        onPointerMove={(x, y) =>
-                          handleRowPointerMove(snippet.id, x, y)
-                        }
-                        onOpenChipPopover={(tag) =>
-                          setActivePopover({
-                            kind: 'chip',
-                            snippetId: snippet.id,
-                            tag,
-                          })
-                        }
-                        onOpenMetaPopover={() =>
-                          setActivePopover({
-                            kind: 'meta',
-                            snippetId: snippet.id,
-                          })
-                        }
-                        onClosePopover={() => setActivePopover(null)}
-                        onToggleThread={() => toggleThread(snippet)}
-                        onEditBody={(body) =>
-                          runSnippetUpdate(
-                            snippet,
-                            { body },
-                            { id: snippet.id, body },
-                          )
-                        }
-                        onMoveTag={(from, to) => moveTag(snippet, from, to)}
-                        onAddTag={(to) => addTag(snippet, to)}
-                        onRemoveTag={(tag) => removeTag(snippet, tag)}
-                        onFilterTag={pinTag}
-                        onChangeKind={(kind) =>
-                          runSnippetUpdate(
-                            snippet,
-                            {
-                              kind,
-                              ...(kind !== 'thread'
-                                ? { status: 'open', resolvedAt: null }
-                                : {}),
-                            },
-                            { id: snippet.id, kind },
-                          )
-                        }
-                        onToggleArchive={() => toggleArchive(snippet)}
-                        onDelete={() =>
-                          snippet.archivedAt
-                            ? deleteSnippet(snippet)
-                            : toggleArchive(snippet)
-                        }
-                      />
-                    ))}
+                    {group.items.map((snippet) => {
+                      const isLeaving =
+                        (clusterMode === 'inbox' && !snippet.unassigned) ||
+                        (clusterMode === 'thread' &&
+                          (snippet.kind !== 'thread' ||
+                            snippet.status === 'resolved'))
+                      return (
+                        <SnippetRow
+                          key={`${group.key}:${snippet.id}`}
+                          snippet={snippet}
+                          focused={focusedId === snippet.id}
+                          leaving={isLeaving}
+                          scrollMarginTop={headerHeight + 48}
+                          findQuery={searchQuery}
+                          semanticScore={semanticScoreById.get(snippet.id)}
+                          hiddenClusterEntity={
+                            selectedEntity
+                              ? {
+                                  type: selectedEntity.type,
+                                  id: selectedEntity.id,
+                                }
+                              : group.entityType && group.entityId
+                                ? { type: group.entityType, id: group.entityId }
+                                : undefined
+                          }
+                          allEntities={allEntities}
+                          mruTags={mruTags}
+                          activePopover={activePopover}
+                          onFocus={() => setFocusedId(snippet.id)}
+                          onPointerMove={(x, y) =>
+                            handleRowPointerMove(snippet.id, x, y)
+                          }
+                          onOpenChipPopover={(tag) =>
+                            setActivePopover({
+                              kind: 'chip',
+                              snippetId: snippet.id,
+                              tag,
+                            })
+                          }
+                          onOpenMetaPopover={() =>
+                            setActivePopover({
+                              kind: 'meta',
+                              snippetId: snippet.id,
+                            })
+                          }
+                          onClosePopover={() => setActivePopover(null)}
+                          onToggleThread={() => toggleThread(snippet)}
+                          onEditBody={(body) =>
+                            runSnippetUpdate(
+                              snippet,
+                              { body },
+                              { id: snippet.id, body },
+                            )
+                          }
+                          onMoveTag={(from, to) => moveTag(snippet, from, to)}
+                          onAddTag={(to) => addTag(snippet, to)}
+                          onRemoveTag={(tag) => removeTag(snippet, tag)}
+                          onFilterTag={pinTag}
+                          onChangeKind={(kind) => {
+                            if (clusterMode === 'thread' && kind !== 'thread') {
+                              retainInCurrentView(snippet.id)
+                            }
+                            runSnippetUpdate(
+                              snippet,
+                              {
+                                kind,
+                                ...(kind !== 'thread'
+                                  ? { status: 'open', resolvedAt: null }
+                                  : {}),
+                              },
+                              { id: snippet.id, kind },
+                            )
+                          }}
+                          onToggleArchive={() => toggleArchive(snippet)}
+                          onDelete={() =>
+                            snippet.archivedAt
+                              ? deleteSnippet(snippet)
+                              : toggleArchive(snippet)
+                          }
+                        />
+                      )
+                    })}
                   </div>
                 </section>
               ))
@@ -1454,6 +1604,7 @@ export const BrainApp = () => {
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <styled.button
               type="button"
+              tabIndex={-1}
               aria-label="Sync"
               title={syncing ? 'Syncing...' : 'Sync now'}
               disabled={syncing}
@@ -1487,6 +1638,7 @@ export const BrainApp = () => {
             </styled.button>
             <styled.button
               type="button"
+              tabIndex={-1}
               aria-label="Settings"
               title="Settings (m)"
               onClick={() => setManageOpen(true)}
@@ -1513,6 +1665,7 @@ export const BrainApp = () => {
             </styled.button>
             <styled.button
               type="button"
+              tabIndex={-1}
               aria-label="Shortcuts"
               title="Shortcuts (?)"
               onClick={() => setShortcutsOpen(true)}
