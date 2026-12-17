@@ -13,6 +13,7 @@ const ALLOWED_FUNCTIONS = new Set([
   'delete-entity',
   'destinations',
   'semantic-search',
+  'suggest-tags',
   'backfill-embeddings',
   'sync-oplog',
 ])
