@@ -806,6 +806,7 @@ export const BrainApp = () => {
     id?: number
     name: string
     role?: string | null
+    description?: string | null
     scope?: ProjectScope
     status?: ProjectStatus
     archived?: boolean

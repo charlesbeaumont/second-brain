@@ -14,6 +14,7 @@ const suggestionCache = new Map<string, EntityTag[]>()
 
 export type ChipPopoverProps = {
   sourceTag: EntityTag | null
+  snippetId?: number
   snippetBody?: string
   currentTags: EntityTag[]
   allEntities: EntitySummary[]
@@ -30,6 +31,7 @@ export type ChipPopoverProps = {
 
 export const ChipPopover = ({
   sourceTag,
+  snippetId,
   snippetBody,
   currentTags,
   allEntities,
@@ -106,6 +108,7 @@ export const ChipPopover = ({
     let cancelled = false
     void client
       .call('suggest-tags', {
+        ...(snippetId ? { snippetId } : {}),
         body: cleanBody,
         excludeKeys: currentTags.map((t) => `${t.type}:${t.slug}`),
       })

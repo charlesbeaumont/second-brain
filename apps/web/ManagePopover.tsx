@@ -68,6 +68,7 @@ export type ManagePopoverProps = {
     id?: number
     name: string
     role?: string | null
+    description?: string | null
     scope?: ProjectScope
     status?: ProjectStatus
     archived?: boolean
@@ -150,10 +151,12 @@ export const ManagePopover = ({
   const [newType, setNewType] = useState<EntityType>('topic')
   const [newName, setNewName] = useState('')
   const [newRole, setNewRole] = useState('')
+  const [newDescription, setNewDescription] = useState('')
   const [newScope, setNewScope] = useState<ProjectScope>('work')
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editRole, setEditRole] = useState('')
+  const [editDescription, setEditDescription] = useState('')
   const [editScope, setEditScope] = useState<ProjectScope>('work')
   const [editStatus, setEditStatus] = useState<ProjectStatus>('active')
   const [pendingDelete, setPendingDelete] = useState<EntitySummary | null>(null)
@@ -220,6 +223,9 @@ export const ManagePopover = ({
       ...(newType === 'person' && newRole.trim()
         ? { role: newRole.trim() }
         : {}),
+      ...(newType !== 'person' && newDescription.trim()
+        ? { description: newDescription.trim() }
+        : {}),
       ...(newType === 'project'
         ? { scope: newScope, status: 'active' }
         : newType === 'topic'
@@ -228,6 +234,7 @@ export const ManagePopover = ({
     })
     setNewName('')
     setNewRole('')
+    setNewDescription('')
     setAddOpen(false)
   }
 
@@ -235,6 +242,7 @@ export const ManagePopover = ({
     setEditingKey(`${entity.type}:${entity.id}`)
     setEditName(entity.name)
     setEditRole(entity.role ?? '')
+    setEditDescription(entity.description ?? '')
     setEditScope(entity.scope ?? 'work')
     setEditStatus(entity.status ?? 'active')
   }
@@ -246,6 +254,9 @@ export const ManagePopover = ({
       id: entity.id,
       name: editName.trim(),
       ...(entity.type === 'person' ? { role: editRole.trim() || null } : {}),
+      ...(entity.type !== 'person'
+        ? { description: editDescription.trim() || null }
+        : {}),
       ...(entity.type === 'project'
         ? { scope: editScope, status: editStatus }
         : entity.type === 'topic'
@@ -885,6 +896,21 @@ export const ManagePopover = ({
                           }}
                         />
                       )}
+                      {newType !== 'person' && (
+                        <input
+                          value={newDescription}
+                          onChange={(e) => setNewDescription(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') addEntity()
+                          }}
+                          placeholder="Description (optional)"
+                          style={{
+                            ...controlStyle,
+                            width: '100%',
+                            fontSize: 12,
+                          }}
+                        />
+                      )}
                       <div
                         style={{
                           display: 'flex',
@@ -1055,6 +1081,21 @@ export const ManagePopover = ({
                             style={{
                               ...rowControlStyle,
                               width: 130,
+                            }}
+                          />
+                        )}
+                        {entity.type !== 'person' && (
+                          <input
+                            value={editDescription}
+                            onChange={(e) => setEditDescription(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') saveEdit(entity)
+                            }}
+                            placeholder="Description"
+                            style={{
+                              ...rowControlStyle,
+                              flex: 1,
+                              minWidth: 110,
                             }}
                           />
                         )}

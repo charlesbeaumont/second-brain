@@ -402,14 +402,15 @@ export default (async (based, t) => {
       const exclude = new Set(['person:nora'])
 
       const parsed = parseSuggestedTagKeys(
-        '```json\n{"tags":["person:nora","project:atlas","project:invented","topic:pricing","topic:hiring","topic:pricing"]}\n```',
+        '```json\n{"tags":[{"key":"person:nora","confidence":0.95},{"key":"topic:hiring","confidence":0.61},{"key":"project:invented","confidence":0.99},{"key":"topic:pricing","confidence":0.82},{"key":"project:atlas","confidence":0.91}]}\n```',
         allowed,
         exclude,
       )
-      t.deepEqual(parsed, ['project:atlas', 'topic:pricing', 'topic:hiring'])
+      t.deepEqual(parsed, ['project:atlas', 'topic:pricing'])
 
       const shortRes = await based.call('suggest-tags', { body: 'hi' })
       t.deepEqual(shortRes.suggestions, [])
+      t.equal(shortRes.neighborCount, 0)
     },
   )
 }) satisfies BasedTestFunction

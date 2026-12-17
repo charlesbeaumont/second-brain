@@ -538,6 +538,7 @@ export const SnippetRow = ({
       {chipPopoverOpen && (
         <ChipPopover
           sourceTag={activePopover.tag}
+          snippetId={snippet.id}
           snippetBody={snippet.body}
           currentTags={allTags}
           allEntities={allEntities}
