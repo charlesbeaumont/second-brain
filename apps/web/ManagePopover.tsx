@@ -70,6 +70,7 @@ export type ManagePopoverProps = {
     role?: string | null
     scope?: ProjectScope
     status?: ProjectStatus
+    archived?: boolean
   }) => void
   onDeleteEntity: (
     type: EntityType,
@@ -219,7 +220,11 @@ export const ManagePopover = ({
       ...(newType === 'person' && newRole.trim()
         ? { role: newRole.trim() }
         : {}),
-      ...(newType === 'project' ? { scope: newScope, status: 'active' } : {}),
+      ...(newType === 'project'
+        ? { scope: newScope, status: 'active' }
+        : newType === 'topic'
+          ? { scope: newScope }
+          : {}),
     })
     setNewName('')
     setNewRole('')
@@ -243,7 +248,9 @@ export const ManagePopover = ({
       ...(entity.type === 'person' ? { role: editRole.trim() || null } : {}),
       ...(entity.type === 'project'
         ? { scope: editScope, status: editStatus }
-        : {}),
+        : entity.type === 'topic'
+          ? { scope: editScope }
+          : {}),
     })
     setEditingKey(null)
   }
@@ -832,9 +839,9 @@ export const ManagePopover = ({
                           <option value="project">Project</option>
                           <option value="topic">Topic</option>
                         </select>
-                        {newType === 'project' && (
+                        {(newType === 'project' || newType === 'topic') && (
                           <select
-                            aria-label="Project scope"
+                            aria-label="Scope"
                             value={newScope}
                             onChange={(e) =>
                               setNewScope(e.target.value as ProjectScope)
@@ -1051,30 +1058,31 @@ export const ManagePopover = ({
                             }}
                           />
                         )}
+                        {(entity.type === 'project' ||
+                          entity.type === 'topic') && (
+                          <select
+                            value={editScope}
+                            onChange={(e) =>
+                              setEditScope(e.target.value as ProjectScope)
+                            }
+                            style={rowControlStyle}
+                          >
+                            <option value="work">work</option>
+                            <option value="personal">personal</option>
+                          </select>
+                        )}
                         {entity.type === 'project' && (
-                          <>
-                            <select
-                              value={editScope}
-                              onChange={(e) =>
-                                setEditScope(e.target.value as ProjectScope)
-                              }
-                              style={rowControlStyle}
-                            >
-                              <option value="work">work</option>
-                              <option value="personal">personal</option>
-                            </select>
-                            <select
-                              value={editStatus}
-                              onChange={(e) =>
-                                setEditStatus(e.target.value as ProjectStatus)
-                              }
-                              style={rowControlStyle}
-                            >
-                              <option value="active">active</option>
-                              <option value="paused">paused</option>
-                              <option value="done">done</option>
-                            </select>
-                          </>
+                          <select
+                            value={editStatus}
+                            onChange={(e) =>
+                              setEditStatus(e.target.value as ProjectStatus)
+                            }
+                            style={rowControlStyle}
+                          >
+                            <option value="active">active</option>
+                            <option value="paused">paused</option>
+                            <option value="done">done</option>
+                          </select>
                         )}
                         <styled.button
                           type="button"
@@ -1180,6 +1188,21 @@ export const ManagePopover = ({
                             {entity.status ?? 'active'}
                           </span>
                         )}
+                        {entity.type === 'topic' &&
+                          entity.scope === 'personal' && (
+                            <span
+                              style={{ fontSize: 11, color: 'var(--fg-dim)' }}
+                            >
+                              personal
+                            </span>
+                          )}
+                        {entity.archivedAt ? (
+                          <span
+                            style={{ fontSize: 11, color: 'var(--fg-dim)' }}
+                          >
+                            archived
+                          </span>
+                        ) : null}
                         <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>
                           ({entity.count})
                         </span>
@@ -1191,6 +1214,20 @@ export const ManagePopover = ({
                           style={smallBtnStyle}
                         >
                           Edit
+                        </styled.button>
+                        <styled.button
+                          type="button"
+                          onClick={() =>
+                            onUpsertEntity({
+                              type: entity.type,
+                              id: entity.id,
+                              name: entity.name,
+                              archived: !entity.archivedAt,
+                            })
+                          }
+                          style={smallBtnStyle}
+                        >
+                          {entity.archivedAt ? 'Restore' : 'Archive'}
                         </styled.button>
                         <styled.button
                           type="button"

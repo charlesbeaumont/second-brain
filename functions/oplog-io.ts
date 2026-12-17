@@ -153,17 +153,17 @@ export const bootstrapOplogFromBased = async (
   const [people, projects, topics, snippets] = await Promise.all([
     based.db
       .query('person')
-      .include('name', 'slug', 'role')
+      .include('name', 'slug', 'role', 'archivedAt')
       .range(0, 1000)
       .get(),
     based.db
       .query('project')
-      .include('name', 'slug', 'scope', 'status', 'description')
+      .include('name', 'slug', 'scope', 'status', 'description', 'archivedAt')
       .range(0, 1000)
       .get(),
     based.db
       .query('topic')
-      .include('name', 'slug', 'description')
+      .include('name', 'slug', 'scope', 'description', 'archivedAt')
       .range(0, 1000)
       .get(),
     based.db
@@ -200,6 +200,7 @@ export const bootstrapOplogFromBased = async (
       slug: p.slug,
       name: p.name,
       ...(p.role ? { role: p.role } : {}),
+      ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}),
     })
   }
 
@@ -214,6 +215,7 @@ export const bootstrapOplogFromBased = async (
       scope: (p.scope ?? 'work') as ProjectScope,
       status: (p.status ?? 'active') as ProjectStatus,
       ...(p.description ? { description: p.description } : {}),
+      ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}),
     })
   }
 
@@ -225,7 +227,9 @@ export const bootstrapOplogFromBased = async (
       entityType: 'topic',
       slug: t.slug,
       name: t.name,
+      scope: (t.scope ?? 'work') as ProjectScope,
       ...(t.description ? { description: t.description } : {}),
+      ...(t.archivedAt ? { archivedAt: t.archivedAt } : {}),
     })
   }
 
@@ -360,6 +364,7 @@ export const reconcileOplogIntoBased = async (
               name: entity.name,
               slug: entity.slug,
               ...(entity.role !== null ? { role: entity.role } : {}),
+              archivedAt: entity.archivedAt ?? 0,
             },
           )
         : entity.type === 'project'
@@ -374,6 +379,7 @@ export const reconcileOplogIntoBased = async (
                 ...(entity.description !== null
                   ? { description: entity.description }
                   : {}),
+                archivedAt: entity.archivedAt ?? 0,
               },
             )
           : based.db.upsert(
@@ -382,9 +388,11 @@ export const reconcileOplogIntoBased = async (
               {
                 name: entity.name,
                 slug: entity.slug,
+                scope: entity.scope,
                 ...(entity.description !== null
                   ? { description: entity.description }
                   : {}),
+                archivedAt: entity.archivedAt ?? 0,
               },
             )
     pendingEntityUpserts.push({ key, handle })

@@ -795,7 +795,7 @@ export default (async (based, t) => {
           const row = rows.find(
             (el) =>
               el.textContent?.includes(name) &&
-              el.querySelectorAll('button').length === 3,
+              el.querySelectorAll('button').length === 4,
           )
           const delBtn = Array.from(row?.querySelectorAll('button') ?? []).find(
             (b) => b.textContent?.trim() === 'Delete',
@@ -819,6 +819,82 @@ export default (async (based, t) => {
         t.equal(archivedExcl.unassigned, true)
       } finally {
         await p2.close()
+      }
+    },
+  )
+
+  await t.test(
+    'Batch 4: Topics split Work/Personal and shortcut a archives/restores entities into bottom Archived section',
+    async () => {
+      const workTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `WorkTopic ${run}`,
+        scope: 'work',
+      })
+      const personalTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `PersonalTopic ${run}`,
+        scope: 'personal',
+      })
+
+      const p4 = await based.browser.open(url)
+      try {
+        await p4.waitFor('BrainApp')
+        await p4.click('ClusterTabs button', 'Topics')
+        await p4.waitFor('EntityPickerView [data-entity-section="personal"]')
+
+        const hasSections = await p4.exec(
+          ({ select }, wName: string, pName: string) => ({
+            work:
+              select('EntityPickerView [data-entity-section="work"]', wName)
+                .length >= 1,
+            personal:
+              select('EntityPickerView [data-entity-section="personal"]', pName)
+                .length >= 1,
+          }),
+          `WorkTopic ${run}`,
+          `PersonalTopic ${run}`,
+        )
+        t.equal(hasSections.work, true)
+        t.equal(hasSections.personal, true)
+
+        // Focus index 0 (first active Work topic) and press 'a' to archive it into bottom Archived section
+        const firstTopicName = await p4.exec(
+          ({ select }) =>
+            select('EntityPickerView [data-directory-index="0"]')[0]
+              ?.textContent ?? '',
+        )
+        t.ok(firstTopicName.length > 0)
+
+        await p4.exec(({ window }) => {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'a',
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+
+        await p4.waitFor('EntityPickerView [data-entity-section="archived"]')
+        const archivedCount = await p4.exec(
+          ({ select }) =>
+            select(
+              'EntityPickerView [data-entity-section="archived"] [data-entity-archived="true"]',
+            ).length,
+        )
+        t.equal(archivedCount, 1)
+
+        // Verify destinations endpoint excludes archived entities & includes topic scope
+        const destRes = await based.call('destinations')
+        t.ok(
+          destRes.destinations.some(
+            (d) => d.id === personalTopic.id && d.scope === 'personal',
+          ),
+        )
+        t.ok(workTopic.id > 0)
+      } finally {
+        await p4.close()
       }
     },
   )

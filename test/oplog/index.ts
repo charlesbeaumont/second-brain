@@ -486,4 +486,62 @@ export default (async (based, t) => {
       }
     },
   )
+
+  await t.test(
+    'topic scope and entity archivedAt (archive & restore) round-trip cleanly through v2 JSONL and reduceOps',
+    async () => {
+      const ops: BrainOp[] = [
+        {
+          id: 'ent-sc-1',
+          ts: 1781639000000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'personal',
+        },
+        {
+          id: 'ent-ar-1',
+          ts: 1781639001000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'personal',
+          archivedAt: 1781639001000,
+        },
+        {
+          id: 'ent-ar-2',
+          ts: 1781639002000,
+          dev: 'mac-b',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'work',
+          archivedAt: null,
+        },
+      ]
+
+      const wire = ops.map(serializeOp).join('\n')
+      const parsed = parseJsonlOps(wire, 'mac-a')
+      t.equal(parsed.length, 3)
+
+      const archivedState = reduceOps(parsed.slice(0, 2))
+      const archivedTopic = archivedState.entities.find(
+        (e) => e.slug === 'home-renovation',
+      )
+      t.equal(archivedTopic?.scope, 'personal')
+      t.equal(archivedTopic?.archivedAt, 1781639001000)
+
+      const restoredState = reduceOps(parsed)
+      const restoredTopic = restoredState.entities.find(
+        (e) => e.slug === 'home-renovation',
+      )
+      t.equal(restoredTopic?.scope, 'work')
+      t.equal(restoredTopic?.archivedAt, null)
+    },
+  )
 }) satisfies BasedTestFunction

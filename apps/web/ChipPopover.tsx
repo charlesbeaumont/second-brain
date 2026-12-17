@@ -53,6 +53,7 @@ export const ChipPopover = ({
     const mru = (e: EntitySummary) => mruTags[`${e.type}:${e.id}`] ?? 0
     if (sourceTag === null) {
       return [...allEntities]
+        .filter((e) => !e.archivedAt || attached.has(`${e.type}:${e.id}`))
         .sort((a, b) => {
           const aChecked = attached.has(`${a.type}:${a.id}`) ? 1 : 0
           const bChecked = attached.has(`${b.type}:${b.id}`) ? 1 : 0
@@ -64,7 +65,11 @@ export const ChipPopover = ({
         .map((e) => `${e.type}:${e.id}`)
     }
     return [...allEntities]
-      .filter((e) => !(e.type === sourceTag.type && e.id === sourceTag.id))
+      .filter(
+        (e) =>
+          !e.archivedAt &&
+          !(e.type === sourceTag.type && e.id === sourceTag.id),
+      )
       .sort((a, b) => {
         const mruDiff = mru(b) - mru(a)
         if (mruDiff !== 0) return mruDiff

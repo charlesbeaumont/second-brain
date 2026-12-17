@@ -22,6 +22,7 @@ export type EntityUpsertOp = BaseOp & {
   description?: string | null
   scope?: ProjectScope
   status?: ProjectStatus
+  archivedAt?: number | null
 }
 
 export type EntityDeleteOp = BaseOp & {
@@ -129,6 +130,7 @@ export type MaterializedEntity = {
   description: string | null
   scope: ProjectScope
   status: ProjectStatus
+  archivedAt: number | null
   deleted: boolean
 }
 
@@ -163,6 +165,8 @@ type EntityAcc = {
   scopeStamp?: Stamp
   status: ProjectStatus
   statusStamp?: Stamp
+  archivedAt: number | null
+  archiveStamp?: Stamp
   aliveStamp?: Stamp
   deletedStamp?: Stamp
 }
@@ -219,6 +223,7 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
         description: null,
         scope: 'work',
         status: 'active',
+        archivedAt: null,
       }
       entityMap.set(key, acc)
     }
@@ -274,6 +279,11 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
       if (op.status !== undefined && isNewer(stamp, acc.statusStamp)) {
         acc.status = op.status
         acc.statusStamp = stamp
+      }
+      if (op.archivedAt !== undefined && isNewer(stamp, acc.archiveStamp)) {
+        acc.archivedAt =
+          op.archivedAt && op.archivedAt > 0 ? op.archivedAt : null
+        acc.archiveStamp = stamp
       }
       continue
     }
@@ -434,6 +444,7 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
       description: acc.description,
       scope: acc.scope,
       status: acc.status,
+      archivedAt: acc.archivedAt,
       deleted,
     })
   }
@@ -530,8 +541,9 @@ export const serializeOp = (op: BrainOp): string => {
       ) {
         out.d = op.description
       }
-      if (op.scope && op.scope !== 'work') out.sc = op.scope
+      if (op.scope) out.sc = op.scope
       if (op.status && op.status !== 'active') out.st = op.status
+      if (op.archivedAt !== undefined) out.ar = op.archivedAt ?? 0
       return JSON.stringify(out)
     }
 
@@ -682,6 +694,9 @@ const parseCompactOp = (
           : {}),
         ...(raw.st === 'active' || raw.st === 'paused' || raw.st === 'done'
           ? { status: raw.st }
+          : {}),
+        ...(typeof raw.ar === 'number'
+          ? { archivedAt: raw.ar > 0 ? raw.ar : null }
           : {}),
       }
     }

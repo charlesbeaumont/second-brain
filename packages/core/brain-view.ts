@@ -31,6 +31,7 @@ export type EntitySummary = EntityTag & {
   description?: string | null
   scope?: ProjectScope | null
   status?: ProjectStatus | null
+  archivedAt?: number | null
   updatedAt?: number | null
 }
 
@@ -380,12 +381,22 @@ export const buildEntityDirectory = (
   }))
 
   if (!rawQuery.trim()) {
+    const scopeRank = (item: DirectoryItem): number =>
+      type === 'project' || type === 'topic'
+        ? (item.scope ?? 'work') === 'personal'
+          ? 1
+          : 0
+        : 0
     items.sort(
       (a, b) =>
+        (a.archivedAt ? 1 : 0) - (b.archivedAt ? 1 : 0) ||
+        (a.archivedAt ? 0 : scopeRank(a) - scopeRank(b)) ||
         b.latestAt - a.latestAt ||
         b.count - a.count ||
         a.name.localeCompare(b.name),
     )
+  } else {
+    items.sort((a, b) => (a.archivedAt ? 1 : 0) - (b.archivedAt ? 1 : 0))
   }
 
   return items

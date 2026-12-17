@@ -43,6 +43,190 @@ export const EntityPickerView = ({
   onToggleExpandedAll,
 }: EntityPickerViewProps) => {
   const tone = chipTone(type)
+  const indexed = items.map((item, idx) => ({ item, idx }))
+  const activeEntries = indexed.filter((e) => !e.item.archivedAt)
+  const archivedEntries = indexed.filter((e) => Boolean(e.item.archivedAt))
+
+  const hasScopeSplit =
+    (type === 'project' || type === 'topic') &&
+    activeEntries.some((e) => e.item.scope === 'personal')
+  const workEntries = hasScopeSplit
+    ? activeEntries.filter((e) => (e.item.scope ?? 'work') !== 'personal')
+    : activeEntries
+  const personalEntries = hasScopeSplit
+    ? activeEntries.filter((e) => e.item.scope === 'personal')
+    : []
+
+  const renderCard = ({ item, idx }: { item: DirectoryItem; idx: number }) => {
+    const isFocused = idx === focusedIndex
+    const isArchived = Boolean(item.archivedAt)
+    return (
+      <styled.button
+        key={item.id}
+        type="button"
+        tabIndex={-1}
+        data-directory-index={idx}
+        data-entity-archived={isArchived ? 'true' : undefined}
+        onMouseMove={(e) => onHoverIndex(idx, e.clientX, e.clientY)}
+        onClick={() =>
+          onSelect({
+            id: item.id,
+            type: item.type,
+            name: item.name,
+            slug: item.slug,
+          })
+        }
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          padding: '10px 12px',
+          borderRadius: 9,
+          border: isFocused
+            ? '1px solid var(--accent)'
+            : '1px solid var(--border)',
+          background: isFocused ? 'var(--surface-hover)' : 'var(--surface)',
+          color: 'var(--fg)',
+          textAlign: 'left',
+          cursor: 'pointer',
+          scrollMarginTop: 140,
+          scrollMarginBottom: 64,
+          outline: 'none',
+          opacity: isArchived ? 0.62 : 1,
+          '&:hover': {
+            background: 'var(--surface-hover)',
+            border: isFocused
+              ? '1px solid var(--accent)'
+              : '1px solid var(--border-strong)',
+          },
+        }}
+      >
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div
+            style={{
+              fontSize: 13,
+              fontWeight: 500,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {item.name}
+          </div>
+          {(item.role ||
+            (!hasScopeSplit &&
+              (item.type === 'project' || item.type === 'topic') &&
+              item.scope === 'personal') ||
+            item.latestAt > 0) && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11,
+                color: 'var(--fg-dim)',
+                marginTop: 2,
+                overflow: 'hidden',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {(item.role ||
+                (!hasScopeSplit &&
+                  (item.type === 'project' || item.type === 'topic') &&
+                  item.scope === 'personal')) && (
+                <span
+                  style={{
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {item.role ?? 'Personal'}
+                </span>
+              )}
+              {item.latestAt > 0 && (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    opacity: 0.78,
+                    fontVariantNumeric: 'tabular-nums',
+                    flexShrink: 0,
+                  }}
+                >
+                  {item.role ||
+                  (!hasScopeSplit &&
+                    (item.type === 'project' || item.type === 'topic') &&
+                    item.scope === 'personal')
+                    ? `· ${formatShortDate(item.latestAt)}`
+                    : formatShortDate(item.latestAt)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            flexShrink: 0,
+          }}
+        >
+          {item.openThreadCount > 0 && (
+            <span
+              title={`${item.openThreadCount} open thread${item.openThreadCount === 1 ? '' : 's'}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: 11,
+                color: 'var(--accent)',
+                fontWeight: 500,
+              }}
+            >
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 999,
+                  background: 'var(--accent)',
+                }}
+              />
+              {item.openThreadCount}
+            </span>
+          )}
+          <span
+            style={{
+              padding: '1px 7px',
+              borderRadius: 999,
+              background: tone.bg,
+              color: tone.fg,
+              fontSize: 11,
+              fontWeight: 500,
+            }}
+          >
+            {item.count}
+          </span>
+        </div>
+      </styled.button>
+    )
+  }
+
+  const gridStyle = {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+    gap: 8,
+  } as const
+
+  const sectionHeaderStyle = {
+    fontSize: 11,
+    fontWeight: 600,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase' as const,
+    color: 'var(--fg-dim)',
+    margin: '16px 0px 8px',
+  }
 
   return (
     <div style={{ paddingTop: 14 }}>
@@ -63,10 +247,11 @@ export const EntityPickerView = ({
             color: 'var(--fg-secondary)',
           }}
         >
-          {PLURAL_LABEL[type]} ({items.length})
+          {PLURAL_LABEL[type]} ({activeEntries.length})
         </span>
         <styled.button
           type="button"
+          tabIndex={-1}
           onClick={onToggleExpandedAll}
           style={{
             padding: '3px 8px',
@@ -98,163 +283,60 @@ export const EntityPickerView = ({
           No matching {PLURAL_LABEL[type].toLowerCase()}.
         </div>
       ) : (
-        <div
-          ref={gridRef}
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-            gap: 8,
-          }}
-        >
-          {items.map((item, idx) => {
-            const isFocused = idx === focusedIndex
-            return (
-              <styled.button
-                key={item.id}
-                type="button"
-                data-directory-index={idx}
-                onMouseMove={(e) => onHoverIndex(idx, e.clientX, e.clientY)}
-                onClick={() =>
-                  onSelect({
-                    id: item.id,
-                    type: item.type,
-                    name: item.name,
-                    slug: item.slug,
-                  })
-                }
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 9,
-                  border: isFocused
-                    ? '1px solid var(--accent)'
-                    : '1px solid var(--border)',
-                  background: isFocused
-                    ? 'var(--surface-hover)'
-                    : 'var(--surface)',
-                  color: 'var(--fg)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  scrollMarginTop: 140,
-                  scrollMarginBottom: 64,
-                  outline: 'none',
-                  '&:hover': {
-                    background: 'var(--surface-hover)',
-                    border: isFocused
-                      ? '1px solid var(--accent)'
-                      : '1px solid var(--border-strong)',
-                  },
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
+        <>
+          {hasScopeSplit ? (
+            <>
+              {workEntries.length > 0 && (
+                <div data-entity-section="work">
+                  <div style={{ ...sectionHeaderStyle, marginTop: 4 }}>
+                    Work ({workEntries.length})
+                  </div>
+                  <div ref={gridRef} style={gridStyle}>
+                    {workEntries.map(renderCard)}
+                  </div>
+                </div>
+              )}
+              {personalEntries.length > 0 && (
+                <div data-entity-section="personal">
                   <div
                     style={{
-                      fontSize: 13,
-                      fontWeight: 500,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
+                      ...sectionHeaderStyle,
+                      marginTop: workEntries.length > 0 ? 18 : 4,
                     }}
                   >
-                    {item.name}
+                    Personal ({personalEntries.length})
                   </div>
-                  {(item.role ||
-                    (item.type === 'project' && item.scope === 'personal') ||
-                    item.latestAt > 0) && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        fontSize: 11,
-                        color: 'var(--fg-dim)',
-                        marginTop: 2,
-                        overflow: 'hidden',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {(item.role ||
-                        (item.type === 'project' &&
-                          item.scope === 'personal')) && (
-                        <span
-                          style={{
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {item.role ?? 'Personal'}
-                        </span>
-                      )}
-                      {item.latestAt > 0 && (
-                        <span
-                          style={{
-                            fontSize: 10.5,
-                            opacity: 0.78,
-                            fontVariantNumeric: 'tabular-nums',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {item.role ||
-                          (item.type === 'project' && item.scope === 'personal')
-                            ? `· ${formatShortDate(item.latestAt)}`
-                            : formatShortDate(item.latestAt)}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    flexShrink: 0,
-                  }}
-                >
-                  {item.openThreadCount > 0 && (
-                    <span
-                      title={`${item.openThreadCount} open thread${item.openThreadCount === 1 ? '' : 's'}`}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        fontSize: 11,
-                        color: 'var(--accent)',
-                        fontWeight: 500,
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: 999,
-                          background: 'var(--accent)',
-                        }}
-                      />
-                      {item.openThreadCount}
-                    </span>
-                  )}
-                  <span
-                    style={{
-                      padding: '1px 7px',
-                      borderRadius: 999,
-                      background: tone.bg,
-                      color: tone.fg,
-                      fontSize: 11,
-                      fontWeight: 500,
-                    }}
+                  <div
+                    ref={workEntries.length === 0 ? gridRef : undefined}
+                    style={gridStyle}
                   >
-                    {item.count}
-                  </span>
+                    {personalEntries.map(renderCard)}
+                  </div>
                 </div>
-              </styled.button>
+              )}
+            </>
+          ) : (
+            activeEntries.length > 0 && (
+              <div ref={gridRef} style={gridStyle}>
+                {activeEntries.map(renderCard)}
+              </div>
             )
-          })}
-        </div>
+          )}
+
+          {archivedEntries.length > 0 && (
+            <div data-entity-section="archived">
+              <div style={sectionHeaderStyle}>
+                Archived ({archivedEntries.length})
+              </div>
+              <div
+                ref={activeEntries.length === 0 ? gridRef : undefined}
+                style={gridStyle}
+              >
+                {archivedEntries.map(renderCard)}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   )

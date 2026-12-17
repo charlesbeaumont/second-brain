@@ -382,6 +382,7 @@ export const BrainApp = () => {
         name: p.name,
         slug: p.slug,
         role: p.role,
+        archivedAt: p.archivedAt || null,
         updatedAt: p.updatedAt,
         count: p.snippets.count,
       })
@@ -395,6 +396,7 @@ export const BrainApp = () => {
         scope: p.scope,
         status: p.status,
         description: p.description,
+        archivedAt: p.archivedAt || null,
         updatedAt: p.updatedAt,
         count: p.snippets.count,
       })
@@ -405,7 +407,9 @@ export const BrainApp = () => {
         type: 'topic',
         name: t.name,
         slug: t.slug,
+        scope: t.scope,
         description: t.description,
+        archivedAt: t.archivedAt || null,
         updatedAt: t.updatedAt,
         count: t.snippets.count,
       })
@@ -783,6 +787,7 @@ export const BrainApp = () => {
     role?: string | null
     scope?: ProjectScope
     status?: ProjectStatus
+    archived?: boolean
   }) => {
     void client
       .call('upsert-entity', payload)
@@ -961,6 +966,19 @@ export const BrainApp = () => {
           event.preventDefault()
           const cols = getDirectoryColumns()
           focusDirectoryByKeyboard(Math.max(clamped - cols, 0))
+          return
+        }
+        if (event.key === 'a') {
+          const item = directoryItems[clamped]
+          if (item) {
+            event.preventDefault()
+            upsertEntity({
+              type: item.type,
+              id: item.id,
+              name: item.name,
+              archived: !item.archivedAt,
+            })
+          }
           return
         }
         if (event.key === 'Enter') {
