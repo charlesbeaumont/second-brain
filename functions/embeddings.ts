@@ -7,7 +7,9 @@ const OPENROUTER_EMBEDDINGS_URL = 'https://openrouter.ai/api/v1/embeddings'
 const MAX_EMBED_CHARS = 8_000
 export const OPENROUTER_KEYCHAIN_ACCOUNT = 'openrouter-api-key'
 
-const getApiKey = async (based: BasedFunctionClient): Promise<string> => {
+export const getOpenRouterApiKey = async (
+  based: BasedFunctionClient,
+): Promise<string> => {
   const fromKeychain = readKeychainSecret(OPENROUTER_KEYCHAIN_ACCOUNT)
   if (fromKeychain) return fromKeychain
   const key = await based.query('based:secret', 'OPENROUTER_API_KEY').get()
@@ -16,14 +18,14 @@ const getApiKey = async (based: BasedFunctionClient): Promise<string> => {
 
 export const hasOpenRouterApiKey = async (
   based: BasedFunctionClient,
-): Promise<boolean> => (await getApiKey(based)).length > 0
+): Promise<boolean> => (await getOpenRouterApiKey(based)).length > 0
 
 export const embedTexts = async (
   based: BasedFunctionClient,
   texts: string[],
 ): Promise<Float32Array[] | null> => {
   if (texts.length === 0) return []
-  const apiKey = await getApiKey(based)
+  const apiKey = await getOpenRouterApiKey(based)
   if (!apiKey) return null
 
   const inputs = texts.map((text) => text.slice(0, MAX_EMBED_CHARS))

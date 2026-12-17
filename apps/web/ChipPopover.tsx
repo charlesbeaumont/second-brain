@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check } from 'lucide-react'
-import { styled } from '@based'
+import { Check, Sparkles } from 'lucide-react'
+import { styled, useClient } from '@based'
 import { ENTITY_TYPES, type EntityType } from '../../packages/core/entities.js'
 import {
   rankEntities,
@@ -10,8 +10,11 @@ import {
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
 import type { MruTagMap } from './mru-store.js'
 
+const suggestionCache = new Map<string, EntityTag[]>()
+
 export type ChipPopoverProps = {
   sourceTag: EntityTag | null
+  snippetBody?: string
   currentTags: EntityTag[]
   allEntities: EntitySummary[]
   mruTags: MruTagMap
@@ -27,6 +30,7 @@ export type ChipPopoverProps = {
 
 export const ChipPopover = ({
   sourceTag,
+  snippetBody,
   currentTags,
   allEntities,
   mruTags,
@@ -36,8 +40,12 @@ export const ChipPopover = ({
   onFilter,
   onClose,
 }: ChipPopoverProps) => {
+  const client = useClient()
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
+  const [suggestions, setSuggestions] = useState<EntityTag[]>(() =>
+    snippetBody ? (suggestionCache.get(snippetBody) ?? []) : [],
+  )
   const [arrowNavigated, setArrowNavigated] = useState(false)
   const [createType, setCreateType] = useState<EntityType>(
     sourceTag?.type ?? 'project',
@@ -85,6 +93,34 @@ export const ChipPopover = ({
   useEffect(() => {
     inputRef.current?.focus()
   }, [])
+
+  useEffect(() => {
+    if (sourceTag !== null || !snippetBody) return
+    const cleanBody = snippetBody.trim()
+    if (cleanBody.length < 4) return
+    const cached = suggestionCache.get(snippetBody)
+    if (cached) {
+      setSuggestions(cached)
+      return
+    }
+    let cancelled = false
+    void client
+      .call('suggest-tags', {
+        body: cleanBody,
+        excludeKeys: currentTags.map((t) => `${t.type}:${t.slug}`),
+      })
+      .then((res) => {
+        if (cancelled) return
+        if (res.enabled) {
+          suggestionCache.set(snippetBody, res.suggestions)
+          setSuggestions(res.suggestions)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [client, sourceTag, snippetBody])
 
   useEffect(() => {
     const onPointerDown = (event: MouseEvent) => {
@@ -201,6 +237,11 @@ export const ChipPopover = ({
     }
   }
 
+  const visibleSuggestions =
+    isChecklistMode && !trimmed
+      ? suggestions.filter((s) => !attachedByKey.has(`${s.type}:${s.id}`))
+      : []
+
   return (
     <div
       ref={rootRef}
@@ -272,6 +313,56 @@ export const ChipPopover = ({
           outline: 'none',
         }}
       />
+
+      {visibleSuggestions.length > 0 && (
+        <div
+          data-suggested-tags
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 5,
+            padding: '6px 10px',
+            borderBottom: '1px solid var(--border)',
+            background: 'var(--bg)',
+          }}
+        >
+          <Sparkles
+            size={11}
+            strokeWidth={1.9}
+            style={{ color: 'var(--fg-dim)', flexShrink: 0 }}
+          />
+          {visibleSuggestions.map((tag) => {
+            const tone = chipTone(tag.type)
+            return (
+              <styled.button
+                key={`sug:${tag.type}:${tag.id}`}
+                type="button"
+                onClick={() => {
+                  onAdd({ type: tag.type, id: tag.id, name: tag.name })
+                  inputRef.current?.focus()
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 3,
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  border: '1px dashed var(--border-strong)',
+                  background: tone.bg,
+                  color: tone.fg,
+                  fontSize: 11,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  '&:hover': { filter: 'brightness(0.95)' },
+                }}
+              >
+                <span>+ {tag.name}</span>
+              </styled.button>
+            )
+          })}
+        </div>
+      )}
 
       <div
         ref={listRef}

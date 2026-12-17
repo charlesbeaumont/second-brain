@@ -1,5 +1,6 @@
 import type { BasedTestFunction } from '@based'
 import { BasedClient } from '@based/sdk/client'
+import { parseSuggestedTagKeys } from '../../functions/suggest-tags/index.js'
 
 export default (async (based, t) => {
   const run = `r${Date.now()}`
@@ -386,6 +387,29 @@ export default (async (based, t) => {
       t.equal(res.available, true)
       t.ok(res.results.some((r) => r.id === idA && r.score > 0.9))
       t.ok(!res.results.some((r) => r.id === idB))
+    },
+  )
+
+  await t.test(
+    'Batch 6: suggest-tags parser strictly filters taxonomy keys and endpoint handles short bodies cleanly',
+    async () => {
+      const allowed = new Set([
+        'person:nora',
+        'project:atlas',
+        'topic:pricing',
+        'topic:hiring',
+      ])
+      const exclude = new Set(['person:nora'])
+
+      const parsed = parseSuggestedTagKeys(
+        '```json\n{"tags":["person:nora","project:atlas","project:invented","topic:pricing","topic:hiring","topic:pricing"]}\n```',
+        allowed,
+        exclude,
+      )
+      t.deepEqual(parsed, ['project:atlas', 'topic:pricing', 'topic:hiring'])
+
+      const shortRes = await based.call('suggest-tags', { body: 'hi' })
+      t.deepEqual(shortRes.suggestions, [])
     },
   )
 }) satisfies BasedTestFunction
