@@ -84,7 +84,50 @@ private enum RefreshPhase: Equatable {
   case settling
 }
 
-/// Top-pinned sticky gooey pull-to-refresh ScrollView with a unified droplet view across
+/// Razor-sharp Twin Mind split-orb mark (left hemisphere raised, right hemisphere lowered)
+/// matching the Second Brain woodblock icon.
+private struct TwinMindMark: View {
+  let stagger: CGFloat // 0 = merged circle, 1 = full staggered Twin Mind
+  let wavePhase: CGFloat // -1...1 opposing harmonic offset while refreshing
+
+  var body: some View {
+    Canvas { ctx, size in
+      let cx = size.width / 2
+      let cy = size.height / 2
+      let r: CGFloat = min(size.width, size.height) * 0.34
+      let gap: CGFloat = 1.4 * stagger
+      let baseOffset: CGFloat = 2.6 * stagger
+      let wave: CGFloat = 2.1 * wavePhase
+
+      // Left D-hemisphere (raised)
+      var left = Path()
+      left.addArc(
+        center: CGPoint(x: cx - gap / 2, y: cy - baseOffset + wave),
+        radius: r,
+        startAngle: .degrees(90),
+        endAngle: .degrees(270),
+        clockwise: false
+      )
+      left.closeSubpath()
+      ctx.fill(left, with: .color(.white))
+
+      // Right D-hemisphere (lowered)
+      var right = Path()
+      right.addArc(
+        center: CGPoint(x: cx + gap / 2, y: cy + baseOffset - wave),
+        radius: r,
+        startAngle: .degrees(-90),
+        endAngle: .degrees(90),
+        clockwise: false
+      )
+      right.closeSubpath()
+      ctx.fill(right, with: .color(.white))
+    }
+    .frame(width: 24, height: 24)
+  }
+}
+
+/// Top-pinned sticky gooey pull-to-refresh ScrollView with a unified Twin Mind droplet across
 /// pulling -> snapped -> refreshing so releasing smoothly glides to resting height with zero jump.
 struct GooeyRefreshScrollView<Content: View>: View {
   let accent: Color
@@ -99,7 +142,7 @@ struct GooeyRefreshScrollView<Content: View>: View {
 
   @State private var pullDistance: CGFloat = 0
   @State private var phase: RefreshPhase = .idle
-  @State private var spinAngle: Double = 0
+  @State private var pulseActive = false
 
   private var isVisible: Bool {
     phase == .refreshing || ((phase == .pulling || phase == .snapped) && pullDistance > 3)
@@ -169,8 +212,9 @@ struct GooeyRefreshScrollView<Content: View>: View {
       // Single continuous droplet across pulling -> snapped -> refreshing (zero branch-swap jump)
       if isVisible {
         let detached = phase == .snapped || phase == .refreshing
-        let arrowOpacity: Double = detached ? 1.0 : Double(max(0, (progress - 0.25) / 0.75))
-        let arrowRotation: Double = phase == .refreshing ? spinAngle : Double(progress) * 260
+        let markOpacity: Double = detached ? 1.0 : Double(max(0, (progress - 0.22) / 0.78))
+        let stagger: CGFloat = detached ? 1.0 : min(max((progress - 0.2) / 0.8, 0), 1)
+        let wave: CGFloat = phase == .refreshing ? (pulseActive ? 1.0 : -1.0) : 0
 
         ZStack(alignment: .top) {
           StickyTeardropShape(
@@ -183,12 +227,8 @@ struct GooeyRefreshScrollView<Content: View>: View {
           .fill(accent)
           .shadow(color: accent.opacity(0.22), radius: 6, y: 2)
 
-          Image(systemName: "arrow.clockwise")
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 24, height: 24)
-            .rotationEffect(.degrees(arrowRotation))
-            .opacity(arrowOpacity)
+          TwinMindMark(stagger: stagger, wavePhase: wave)
+            .opacity(markOpacity)
             .offset(y: currentCenterY - 12)
         }
         .frame(maxWidth: .infinity)
@@ -198,18 +238,17 @@ struct GooeyRefreshScrollView<Content: View>: View {
         .transition(.opacity)
       }
     }
-    .animation(.spring(response: 0.28, dampingFraction: 0.84), value: phase)
+    .animation(.spring(response: 0.30, dampingFraction: 0.84), value: phase)
   }
 
   private func triggerRefresh() {
     guard phase != .refreshing else { return }
-    let startAngle = Double(progress) * 260
-    spinAngle = startAngle
-    withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+    pulseActive = false
+    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
       phase = .refreshing
     }
-    withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
-      spinAngle = startAngle + 360
+    withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
+      pulseActive = true
     }
     Task {
       let start = Date()
@@ -219,6 +258,7 @@ struct GooeyRefreshScrollView<Content: View>: View {
         try? await Task.sleep(nanoseconds: UInt64((0.5 - elapsed) * 1_000_000_000))
       }
       await MainActor.run {
+        pulseActive = false
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
           phase = pullDistance <= 1 ? .idle : .settling
         }

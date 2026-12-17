@@ -219,9 +219,11 @@ struct BrainHomeView: View {
           }
           Button {
             if selecting { exitSelectionMode() }
-            model.activeTab = tab
-            model.selectedEntity = nil
-            if tab == .date { model.daysVisible = 30 }
+            withAnimation(.snappy(duration: 0.22)) {
+              model.activeTab = tab
+              model.selectedEntity = nil
+              if tab == .date { model.daysVisible = 30 }
+            }
           } label: {
             HStack(spacing: DS.Space.xs) {
               Text(tab.title)
@@ -251,7 +253,9 @@ struct BrainHomeView: View {
     HStack {
       Button {
         if selecting { exitSelectionMode() }
-        model.selectedEntity = nil
+        withAnimation(.snappy(duration: 0.22)) {
+          model.selectedEntity = nil
+        }
       } label: {
         HStack(spacing: 6) {
           Image(systemName: "chevron.left")
@@ -297,57 +301,94 @@ struct BrainHomeView: View {
       }
     } else if model.showingDirectory {
       entityDirectory
+        .transition(.opacity)
     } else {
       snippetList
+        .transition(.opacity)
     }
   }
 
   private var entityDirectory: some View {
-    let items = model.directoryEntities()
+    let sections = model.directorySections()
     return GooeyRefreshScrollView(
       accent: theme.accent,
       isRefreshing: model.isSyncing,
       onRefresh: { await model.syncNow() }
     ) {
-      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-        ForEach(items) { entity in
-          let chip = theme.chipColors(for: entity.type)
-          Button {
-            model.selectedEntity = entity
-          } label: {
-            VStack(alignment: .leading, spacing: 6) {
-              Text(entity.name)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(theme.fg)
-                .lineLimit(1)
-              HStack(spacing: 6) {
-                if entity.openThreadCount > 0 {
-                  HStack(spacing: 4) {
-                    Circle().fill(theme.accent).frame(width: 6, height: 6)
-                    Text("\(entity.openThreadCount)")
-                      .font(.system(size: 11, weight: .medium))
-                      .foregroundStyle(theme.accent)
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(sections) { section in
+          VStack(alignment: .leading, spacing: 8) {
+            if let title = section.title {
+              HStack {
+                Text(title.uppercased())
+                  .font(DS.Font.section)
+                  .tracking(0.6)
+                  .foregroundStyle(theme.fgDim)
+                Spacer()
+                Text("\(section.items.count)")
+                  .font(DS.Font.chip)
+                  .foregroundStyle(theme.fgDim)
+              }
+              .padding(.horizontal, 2)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+              ForEach(section.items) { entity in
+                let chip = theme.chipColors(for: entity.type)
+                Button {
+                  withAnimation(.snappy(duration: 0.22)) {
+                    model.selectedEntity = entity
+                  }
+                } label: {
+                  VStack(alignment: .leading, spacing: 6) {
+                    Text(entity.name)
+                      .font(.system(size: 14, weight: .medium))
+                      .foregroundStyle(theme.fg)
+                      .lineLimit(1)
+                    HStack(spacing: 6) {
+                      if entity.openThreadCount > 0 {
+                        HStack(spacing: 4) {
+                          Circle().fill(theme.accent).frame(width: 6, height: 6)
+                          Text("\(entity.openThreadCount)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.accent)
+                        }
+                      }
+                      if entity.latestAt > 0 {
+                        Text(shortDate(Date(timeIntervalSince1970: entity.latestAt / 1000)))
+                          .font(DS.Font.meta)
+                          .monospacedDigit()
+                          .foregroundStyle(theme.fgDim.opacity(0.85))
+                      }
+                      Spacer()
+                      Text("\(entity.snippetCount)")
+                        .font(DS.Font.chip)
+                        .foregroundStyle(chip.fg)
+                        .padding(.horizontal, DS.Space.sm)
+                        .padding(.vertical, 2)
+                        .background(chip.bg, in: Capsule())
+                    }
+                  }
+                  .padding(DS.Space.md)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                  .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
+                  .opacity(section.isArchived ? 0.6 : 1.0)
+                }
+                .contextMenu {
+                  Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                      model.toggleArchiveEntity(entity)
+                    }
+                  } label: {
+                    Label(
+                      entity.isArchived ? "Restore" : "Archive",
+                      systemImage: entity.isArchived ? "arrow.uturn.backward" : "archivebox"
+                    )
                   }
                 }
-                if entity.latestAt > 0 {
-                  Text(shortDate(Date(timeIntervalSince1970: entity.latestAt / 1000)))
-                    .font(DS.Font.meta)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.fgDim.opacity(0.85))
-                }
-                Spacer()
-                Text("\(entity.snippetCount)")
-                  .font(DS.Font.chip)
-                  .foregroundStyle(chip.fg)
-                  .padding(.horizontal, DS.Space.sm)
-                  .padding(.vertical, 2)
-                  .background(chip.bg, in: Capsule())
               }
             }
-            .padding(DS.Space.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
           }
         }
       }
@@ -609,6 +650,16 @@ struct BrainHomeView: View {
     }
     .padding(.horizontal, DS.Space.lg)
     .padding(.vertical, DS.Space.md)
+    .overlay(alignment: .leading) {
+      if model.isLeaving(snippet) {
+        Rectangle()
+          .fill(theme.fgDim.opacity(0.45))
+          .frame(width: 2)
+          .padding(.vertical, 6)
+      }
+    }
+    .opacity(model.isLeaving(snippet) ? 0.56 : 1.0)
+    .animation(.easeInOut(duration: 0.16), value: model.isLeaving(snippet))
     .contentShape(Rectangle())
   }
 

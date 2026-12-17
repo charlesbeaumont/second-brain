@@ -44,6 +44,10 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.charlesbeaumont.second-brain.sync
         CFBundleURLTypes:
           - CFBundleURLName: com.charlesbeaumont.second-brain
             CFBundleURLSchemes:

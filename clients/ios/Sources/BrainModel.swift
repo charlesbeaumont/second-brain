@@ -42,15 +42,24 @@ struct SnippetSection: Identifiable {
   let items: [BrainSnippet]
 }
 
+struct EntitySection: Identifiable {
+  let id: String
+  let title: String?
+  let isArchived: Bool
+  let items: [BrainEntity]
+}
+
 @Observable
 @MainActor
 final class BrainModel {
   static let pushDebounceSeconds: UInt64 = 1
+  private static let mruStorageKey = "second-brain.mru-tags"
 
   let store = SyncStore()
 
   var entities: [BrainEntity] = []
   var snippets: [BrainSnippet] = []
+  var prefs: [String: String] = [:]
   var opCount: Int = 0
   var fileCount: Int = 0
   var lastPulledSeq: Int = 0
@@ -60,16 +69,34 @@ final class BrainModel {
   var lastError: String?
 
   var activeTab: BrainTab = .date {
-    didSet { if activeTab != oldValue { pinnedThreadStatus.removeAll() } }
+    didSet {
+      if activeTab != oldValue {
+        pinnedThreadStatus.removeAll()
+        retainedUuids.removeAll()
+      }
+    }
   }
   var searchText: String = ""
   var selectedEntity: BrainEntity? {
-    didSet { if selectedEntity?.id != oldValue?.id { pinnedThreadStatus.removeAll() } }
+    didSet {
+      if selectedEntity?.id != oldValue?.id {
+        pinnedThreadStatus.removeAll()
+        retainedUuids.removeAll()
+      }
+    }
   }
   var daysVisible: Int = 30
   var pinnedThreadStatus: [String: ThreadStatus] = [:]
+  var retainedUuids: Set<String> = []
+  var mruTags: [String: Double] =
+    (UserDefaults.standard.dictionary(forKey: "second-brain.mru-tags") as? [String: Double]) ?? [:]
+  private var applyingSyncedTheme = false
   var themeName: String = UserDefaults.standard.string(forKey: "second-brain.theme") ?? "System" {
-    didSet { UserDefaults.standard.set(themeName, forKey: "second-brain.theme") }
+    didSet {
+      UserDefaults.standard.set(themeName, forKey: "second-brain.theme")
+      guard !applyingSyncedTheme, themeName != oldValue else { return }
+      syncThemePreference(themeName)
+    }
   }
 
   private var entityLookup: [String: BrainEntity] = [:]
@@ -87,11 +114,56 @@ final class BrainModel {
     let loaded = store.loadAll()
     entities = loaded.brain.entities
     snippets = loaded.brain.snippets
+    prefs = loaded.brain.prefs
     opCount = loaded.brain.opCount
     fileCount = loaded.fileCount
     lastPulledSeq = loaded.lastPulledSeq
     lastSyncedAt = loaded.lastSyncedAt
     entityLookup = Dictionary(uniqueKeysWithValues: entities.map { ($0.id, $0) })
+    applySyncedThemeIfPresent()
+  }
+
+  private func applySyncedThemeIfPresent() {
+    guard let raw = prefs["theme"], let data = raw.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let mode = obj["mode"] as? String
+    else { return }
+    let resolvedName: String
+    if mode == "system" {
+      resolvedName = "System"
+    } else if mode == "fixed",
+              let themeObj = obj["theme"] as? [String: Any],
+              let name = themeObj["name"] as? String,
+              BrainTheme.presets.contains(where: { $0.name == name }) {
+      resolvedName = name
+    } else {
+      return
+    }
+    if resolvedName != themeName {
+      applyingSyncedTheme = true
+      themeName = resolvedName
+      applyingSyncedTheme = false
+    }
+  }
+
+  private func syncThemePreference(_ name: String) {
+    let payload: [String: Any]
+    if name == "System" {
+      payload = ["mode": "system", "lightName": "Ember Light", "darkName": "Ember Dark"]
+    } else {
+      payload = ["mode": "fixed", "theme": ["name": name]]
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+          let json = String(data: data, encoding: .utf8)
+    else { return }
+    commit([.prefSet(dev: store.deviceId, key: "theme", valueJson: json)])
+  }
+
+  func recordMru(_ tagIds: [String]) {
+    guard !tagIds.isEmpty else { return }
+    let now = Date().timeIntervalSince1970 * 1000
+    for id in tagIds { mruTags[id] = now }
+    UserDefaults.standard.set(mruTags, forKey: Self.mruStorageKey)
   }
 
   func syncNow(fromDebounce: Bool = false, fullPull: Bool = false) async {
@@ -206,6 +278,38 @@ final class BrainModel {
     return entities.filter { $0.type == type }
   }
 
+  func directorySections() -> [EntitySection] {
+    guard let type = activeTab.entityType else { return [] }
+    let all = entities.filter { $0.type == type }
+    let active = all.filter { !$0.isArchived }
+    let archived = all.filter(\.isArchived)
+    var sections: [EntitySection] = []
+
+    if (type == .project || type == .topic) && active.contains(where: { $0.scope == .personal }) {
+      let work = active.filter { $0.scope != .personal }
+      let personal = active.filter { $0.scope == .personal }
+      if !work.isEmpty {
+        sections.append(EntitySection(id: "work", title: "Work", isArchived: false, items: work))
+      }
+      if !personal.isEmpty {
+        sections.append(EntitySection(id: "personal", title: "Personal", isArchived: false, items: personal))
+      }
+    } else if !active.isEmpty {
+      sections.append(EntitySection(id: "active", title: nil, isArchived: false, items: active))
+    }
+
+    if !archived.isEmpty {
+      sections.append(EntitySection(id: "archived", title: "Archived", isArchived: true, items: archived))
+    }
+    return sections
+  }
+
+  func isLeaving(_ snippet: BrainSnippet) -> Bool {
+    if activeTab == .inbox && !snippet.isUnassigned { return true }
+    if activeTab == .threads && (snippet.kind != .thread || snippet.status == .resolved) { return true }
+    return false
+  }
+
   func filteredSnippets() -> [BrainSnippet] {
     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     return snippets.filter { snippet in
@@ -215,8 +319,11 @@ final class BrainModel {
         return false
       }
       if let sel = selectedEntity, !snippet.tags.contains(sel.tagRef) { return false }
-      if activeTab == .inbox && !snippet.isUnassigned { return false }
-      if activeTab == .threads && snippet.kind != .thread { return false }
+      if activeTab == .inbox && !snippet.isUnassigned && !retainedUuids.contains(snippet.uuid) { return false }
+      if activeTab == .threads {
+        let isOpen = snippet.kind == .thread && snippet.status == .open
+        if !isOpen && !retainedUuids.contains(snippet.uuid) { return false }
+      }
       if !q.isEmpty {
         if snippet.body.lowercased().contains(q) { return true }
         if snippet.kind.rawValue.hasPrefix(q) { return true }
@@ -244,12 +351,7 @@ final class BrainModel {
     }
 
     if activeTab == .threads {
-      let open = items.filter { (pinnedThreadStatus[$0.uuid] ?? $0.status) == .open }
-      let resolved = items.filter { (pinnedThreadStatus[$0.uuid] ?? $0.status) == .resolved }
-      var out: [SnippetSection] = []
-      if !open.isEmpty { out.append(SnippetSection(id: "open", title: "Active threads", subtitle: nil, items: open)) }
-      if !resolved.isEmpty { out.append(SnippetSection(id: "resolved", title: "Resolved", subtitle: nil, items: resolved)) }
-      return (out, 0)
+      return (items.isEmpty ? [] : [SnippetSection(id: "open", title: "Active threads", subtitle: nil, items: items)], 0)
     }
 
     var visible = items
@@ -338,6 +440,7 @@ final class BrainModel {
       if !allTags.contains(ref) { allTags.append(ref) }
     }
     ops.append(.snippetCreate(dev: store.deviceId, body: body, kind: kind, status: .open, tags: allTags))
+    recordMru(allTags.map(\.id))
     commit(ops, immediate: true)
   }
 
@@ -353,10 +456,16 @@ final class BrainModel {
       pinnedThreadStatus[snippet.uuid] = snippet.status
     }
     let next: ThreadStatus = snippet.status == .resolved ? .open : .resolved
+    if activeTab == .threads && next == .resolved {
+      retainedUuids.insert(snippet.uuid)
+    }
     commit([.snippetSetStatus(dev: store.deviceId, uuid: snippet.uuid, status: next)])
   }
 
   func setKind(_ snippet: BrainSnippet, kind: SnippetKind) {
+    if activeTab == .threads && kind != .thread {
+      retainedUuids.insert(snippet.uuid)
+    }
     commit([.snippetSetKind(dev: store.deviceId, uuid: snippet.uuid, kind: kind)])
   }
 
@@ -364,6 +473,10 @@ final class BrainModel {
     if snippet.tags.contains(entity.tagRef) {
       commit([.snippetRemoveTag(dev: store.deviceId, uuid: snippet.uuid, tag: entity.tagRef)])
     } else {
+      if activeTab == .inbox && snippet.isUnassigned {
+        retainedUuids.insert(snippet.uuid)
+      }
+      recordMru([entity.id])
       commit([.snippetAddTag(dev: store.deviceId, uuid: snippet.uuid, tag: entity.tagRef)])
     }
   }
@@ -373,10 +486,31 @@ final class BrainModel {
     let s = slugify(clean)
     guard !clean.isEmpty, !s.isEmpty else { return }
     let tag = TagRef(type: type, slug: s)
+    if activeTab == .inbox && snippet.isUnassigned {
+      retainedUuids.insert(snippet.uuid)
+    }
+    recordMru([tag.id])
     commit([
       .entityUpsert(dev: store.deviceId, entityType: type, slug: s, name: clean),
       .snippetAddTag(dev: store.deviceId, uuid: snippet.uuid, tag: tag),
     ])
+  }
+
+  func toggleArchiveEntity(_ entity: BrainEntity) {
+    let nextArchived: Double = entity.isArchived ? 0 : Date().timeIntervalSince1970 * 1000
+    commit([
+      .entityUpsert(
+        dev: store.deviceId,
+        entityType: entity.type,
+        slug: entity.slug,
+        name: entity.name,
+        role: entity.role,
+        description: entity.description,
+        scope: entity.scope,
+        projectStatus: entity.status,
+        archivedAt: nextArchived
+      )
+    ], immediate: true)
   }
 
   func toggleArchive(_ snippet: BrainSnippet) {
@@ -417,6 +551,10 @@ final class BrainModel {
   }
 
   func bulkAddTag(_ uuids: Set<String>, entity: BrainEntity) {
+    if activeTab == .inbox {
+      for id in uuids { retainedUuids.insert(id) }
+    }
+    recordMru([entity.id])
     let ops = uuids.map { BrainOp.snippetAddTag(dev: store.deviceId, uuid: $0, tag: entity.tagRef) }
     guard !ops.isEmpty else { return }
     commit(ops, immediate: true)
