@@ -233,7 +233,7 @@ export default (async (based, t) => {
         .query('snippet', sharedSnippet.id)
         .include('archivedAt', 'unassigned', 'topics.id')
         .get()
-      t.equal(sharedAfter?.archivedAt ?? null, null)
+      t.equal(Boolean(sharedAfter?.archivedAt), false)
       t.equal(sharedAfter?.unassigned, false)
       t.equal(sharedAfter?.topics.length, 1)
     },

@@ -182,12 +182,7 @@ export default (async (based, t) => {
   await t.test(
     'multi-toggle tag checklist stays open across multiple toggles until closed',
     async () => {
-      await page.exec(({ select }) => {
-        const btn = select('button', 'Load more')[0] as
-          | HTMLButtonElement
-          | undefined
-        btn?.click()
-      })
+      await page.click('button', 'Load more')
       await page.waitFor('SnippetRow', `${run} Older note`)
       await page.exec(({ select }, target) => {
         const row = select('SnippetRow', target)[0] as HTMLElement | undefined
@@ -214,9 +209,8 @@ export default (async (based, t) => {
       await page.click('ChipPopover button', `Nora ${run}`)
       await page.waitFor('ChipPopover')
 
-      await page.exec(({ select }) => {
-        const input = select('ChipPopover input')[0]
-        input?.dispatchEvent(
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
           new KeyboardEvent('keydown', {
             key: 'Escape',
             bubbles: true,
@@ -381,6 +375,9 @@ export default (async (based, t) => {
         kind: 'thread',
         capturedAt: Date.now() - 2 * day,
       })
+
+      const page = await based.browser.open(url)
+      await page.waitFor('BrainApp')
 
       await page.click('ClusterTabs button', 'Threads')
       await page.waitFor('SnippetRow', `${run} Thread newer date`)
@@ -608,9 +605,8 @@ export default (async (based, t) => {
           }),
         )
       })
-      await page.exec(({ select }) => {
-        const input = select('ChipPopover input')[0]
-        input?.dispatchEvent(
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
           new KeyboardEvent('keydown', {
             key: 'Escape',
             bubbles: true,
