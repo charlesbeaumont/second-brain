@@ -157,40 +157,6 @@ struct BrainHomeView: View {
       .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
 
       Button {
-        Task { await model.syncNow() }
-      } label: {
-        ZStack(alignment: .topTrailing) {
-          Group {
-            if model.isSyncing {
-              ProgressView()
-                .controlSize(.small)
-            } else {
-              Image(systemName: "arrow.clockwise")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(theme.fgSecondary)
-            }
-          }
-          .frame(width: DS.Control.iconButton, height: DS.Control.iconButton)
-          .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-          .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
-
-          if model.lastError != nil {
-            Circle()
-              .fill(.red)
-              .frame(width: 8, height: 8)
-              .offset(x: 2, y: -2)
-          } else if model.hasPendingPush && !model.isSyncing {
-            Circle()
-              .fill(theme.accent)
-              .frame(width: 7, height: 7)
-              .offset(x: 2, y: -2)
-          }
-        }
-      }
-      .disabled(model.isSyncing)
-      .accessibilityLabel("Sync now")
-
-      Button {
         settingsPresented = true
       } label: {
         Image(systemName: "slider.horizontal.3")
