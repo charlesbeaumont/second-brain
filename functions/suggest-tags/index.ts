@@ -2,7 +2,7 @@ import type { BasedFunction } from '@based'
 import type { EntityType } from '../../packages/core/entities.js'
 import { getOpenRouterApiKey } from '../embeddings.js'
 
-export const TAG_SUGGESTION_MODEL = 'google/gemini-2.5-flash-lite'
+export const TAG_SUGGESTION_MODEL = 'openai/gpt-4.1-mini'
 const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const MAX_BODY_CHARS = 2_000
 const MAX_SUGGESTIONS = 3
