@@ -35,7 +35,7 @@ jobs:
         working-directory: cloud/sync-worker
         run: |
           pnpm install --frozen-lockfile
-          npx tsc --noEmit
+          pnpm exec tsc --noEmit
           pnpm audit --audit-level=high
 
   rust-audit:
