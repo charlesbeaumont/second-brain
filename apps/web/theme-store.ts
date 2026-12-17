@@ -17,30 +17,34 @@ const defaultPreference = (): ThemePreference => ({
   darkName: 'Ember Dark',
 })
 
+export const parseThemePreference = (raw: unknown): ThemePreference | null => {
+  if (!raw || typeof raw !== 'object') return null
+  const parsed = raw as Partial<ThemePreference>
+  if (
+    parsed.mode === 'fixed' &&
+    parsed.theme &&
+    typeof parsed.theme === 'object'
+  ) {
+    return { mode: 'fixed', theme: parsed.theme as ThemeConfig }
+  }
+  if (parsed.mode === 'system') {
+    return {
+      mode: 'system',
+      lightName:
+        typeof parsed.lightName === 'string' ? parsed.lightName : 'Ember Light',
+      darkName:
+        typeof parsed.darkName === 'string' ? parsed.darkName : 'Ember Dark',
+    }
+  }
+  return null
+}
+
 export const loadThemePreference = (): ThemePreference => {
   if (typeof window === 'undefined') return defaultPreference()
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return defaultPreference()
-    const parsed = JSON.parse(raw) as Partial<ThemePreference>
-    if (
-      parsed.mode === 'fixed' &&
-      parsed.theme &&
-      typeof parsed.theme === 'object'
-    ) {
-      return { mode: 'fixed', theme: parsed.theme as ThemeConfig }
-    }
-    if (parsed.mode === 'system') {
-      return {
-        mode: 'system',
-        lightName:
-          typeof parsed.lightName === 'string'
-            ? parsed.lightName
-            : 'Ember Light',
-        darkName:
-          typeof parsed.darkName === 'string' ? parsed.darkName : 'Ember Dark',
-      }
-    }
+    return parseThemePreference(JSON.parse(raw)) ?? defaultPreference()
   } catch {
     // ignore corrupt storage
   }

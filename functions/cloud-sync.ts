@@ -9,7 +9,9 @@ import {
 import { join } from 'node:path'
 import type { BasedFunctionClient } from '@based'
 import {
+  compactBrainStateToOps,
   parseJsonlOps,
+  reduceOps,
   serializeOp,
   type BrainOp,
 } from '../packages/core/oplog.js'
@@ -19,7 +21,7 @@ import {
   readKeychainSecret,
   writeKeychainSecret,
 } from './keychain.js'
-import { readAllOplogFiles, shardFilename } from './oplog-io.js'
+import { getDeviceId, readAllOplogFiles, shardFilename } from './oplog-io.js'
 
 export type CloudSyncConfig = {
   url: string
@@ -216,11 +218,15 @@ export const syncWithCloud = async (opts: {
   const touchedSnippetUuids = new Set<string>()
 
   // 1. Pull only new ops since `lastPulledSeq` (paginated)
+  const devId = getDeviceId(syncDir)
   let hasMore = true
   while (hasMore) {
-    const res = await doFetch(`${baseUrl}/ops?since=${since}&limit=2000`, {
-      headers: { Authorization: `Bearer ${config.token}` },
-    })
+    const res = await doFetch(
+      `${baseUrl}/ops?since=${since}&limit=2000&dev=${encodeURIComponent(devId)}`,
+      {
+        headers: { Authorization: `Bearer ${config.token}` },
+      },
+    )
     if (!res.ok) {
       throw new Error(
         `Cloud sync pull failed (${res.status}): ${await res.text()}`,
@@ -245,7 +251,7 @@ export const syncWithCloud = async (opts: {
       const op = parsed[0]!
       if (op.op === 'entity.upsert' || op.op === 'entity.delete') {
         touchedEntityKeys.add(`${op.entityType}:${op.slug}`)
-      } else {
+      } else if (op.op !== 'pref.set') {
         touchedSnippetUuids.add(op.uuid)
         if (op.op === 'snippet.create' && op.tags) {
           for (const [eType, eSlug] of op.tags) {
@@ -341,4 +347,68 @@ export const getCloudSyncStatusMeta = (
     lastPulledSeq: state.lastPulledSeq,
     lastSyncedAt: state.lastSyncedAt ?? null,
   }
+}
+
+export type CloudCompactResult = {
+  ok: boolean
+  compactedBeforeSeq: number
+  removed: number
+  inserted: number
+  latestSeq: number
+  opCount: number
+}
+
+export const compactCloudLog = async (opts: {
+  syncDir: string
+  config: CloudSyncConfig
+  force?: boolean
+  fetchImpl?: typeof fetch
+}): Promise<CloudCompactResult> => {
+  const { syncDir, config } = opts
+  const doFetch = opts.fetchImpl ?? fetch
+  const baseUrl = normalizeUrl(config.url)
+  const encKey = config.encryptionKey?.trim() || undefined
+
+  // Always sync first so local state includes every op up through beforeSeq
+  const synced = await syncWithCloud({ syncDir, config, fetchImpl: doFetch })
+  const beforeSeq = synced.latestSeq
+  const { ops } = readAllOplogFiles(syncDir)
+  const state = reduceOps(ops)
+  const snapshotOps = compactBrainStateToOps(
+    state,
+    Date.now(),
+    getDeviceId(syncDir),
+  )
+
+  const res = await doFetch(`${baseUrl}/compact`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      beforeSeq,
+      force: Boolean(opts.force),
+      ops: snapshotOps.map((op) => {
+        const serialized = serializeOp(op)
+        return {
+          id: op.id,
+          dev: op.dev,
+          ts: Math.round(op.ts),
+          payload: encKey ? encryptOpPayload(serialized, encKey) : serialized,
+        }
+      }),
+    }),
+  })
+  if (!res.ok) {
+    throw new Error(`Cloud compact failed (${res.status}): ${await res.text()}`)
+  }
+  const result = (await res.json()) as CloudCompactResult
+  const nextState = loadState(syncDir)
+  const pushedSet = new Set(nextState.pushedIds)
+  for (const op of snapshotOps) pushedSet.add(op.id)
+  nextState.lastPulledSeq = Math.max(nextState.lastPulledSeq, result.latestSeq)
+  nextState.pushedIds = Array.from(pushedSet)
+  saveState(syncDir, nextState)
+  return result
 }

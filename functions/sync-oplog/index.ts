@@ -1,6 +1,8 @@
 import type { BasedFunction } from '@based'
+import { reduceOps } from '../../packages/core/oplog.js'
 import {
   clearStoredCloudAuth,
+  compactCloudLog,
   getCloudConfig,
   getCloudSyncStatusMeta,
   saveStoredCloudAuth,
@@ -13,8 +15,10 @@ import {
 } from '../embeddings.js'
 import { deleteKeychainSecret, writeKeychainSecret } from '../keychain.js'
 import {
+  appendLocalOps,
   bootstrapOplogFromBased,
   getDeviceId,
+  makeOpBase,
   readAllOplogFiles,
   reconcileOplogIntoBased,
   resolveSyncDir,
@@ -26,6 +30,8 @@ export type SyncOplogPayload = {
     | 'sync'
     | 'bootstrap'
     | 'rebuild'
+    | 'compact'
+    | 'pref-set'
     | 'config-save'
     | 'config-clear'
     | 'openrouter-save'
@@ -35,6 +41,9 @@ export type SyncOplogPayload = {
   token?: string
   encryptionKey?: string
   apiKey?: string
+  prefKey?: string
+  prefValue?: unknown
+  force?: boolean
 }
 
 export default (async (based, payload) => {
@@ -165,6 +174,62 @@ export default (async (based, payload) => {
 
   const cloudConfig = await getCloudConfig(based, syncDir)
 
+  if (action === 'pref-set') {
+    const prefKey = payload?.prefKey?.trim() ?? ''
+    if (!prefKey) throw new Error('prefKey is required')
+    appendLocalOps(
+      [
+        {
+          ...makeOpBase(),
+          op: 'pref.set',
+          key: prefKey,
+          value: payload?.prefValue ?? null,
+        },
+      ],
+      syncDir,
+    )
+    const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
+    const meta = getCloudSyncStatusMeta(syncDir)
+    return {
+      enabled: true,
+      deviceId,
+      syncDir,
+      cloudUrl: cloudConfig?.url ?? null,
+      hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
+      hasOpenRouterKey,
+      lastPulledSeq: meta.lastPulledSeq,
+      prefs: reduceOps(ops).prefs,
+      files,
+      totalOps: ops.length,
+      totalBytes,
+    }
+  }
+
+  if (action === 'compact') {
+    if (!cloudConfig) throw new Error('Cloud sync is not configured')
+    const compact = await compactCloudLog({
+      syncDir,
+      config: cloudConfig,
+      force: Boolean(payload?.force),
+    })
+    const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
+    const meta = getCloudSyncStatusMeta(syncDir)
+    return {
+      enabled: true,
+      deviceId,
+      syncDir,
+      cloudUrl: cloudConfig.url,
+      hasEncryptionKey: Boolean(cloudConfig.encryptionKey),
+      hasOpenRouterKey,
+      lastPulledSeq: meta.lastPulledSeq,
+      compact,
+      prefs: reduceOps(ops).prefs,
+      files,
+      totalOps: ops.length,
+      totalBytes,
+    }
+  }
+
   if (action === 'status') {
     const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
     const meta = getCloudSyncStatusMeta(syncDir)
@@ -176,6 +241,7 @@ export default (async (based, payload) => {
       hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
       hasOpenRouterKey,
       lastPulledSeq: meta.lastPulledSeq,
+      prefs: reduceOps(ops).prefs,
       files,
       totalOps: ops.length,
       totalBytes,
@@ -252,6 +318,7 @@ export default (async (based, payload) => {
     hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
     hasOpenRouterKey,
     lastPulledSeq: cloud?.latestSeq ?? meta.lastPulledSeq,
+    prefs: reduceOps(ops).prefs,
     cloud,
     ...boot,
     ...(result ?? {

@@ -22,6 +22,7 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0014](./0014-cloudflare-worker-d1-oplog-sync.md)                   | Personal Cloudflare Worker + D1 monotonic op-log sync relay (`GET /ops?since=seq`, `POST /ops`, Bearer secret)       | Accepted               | 2026-12-10 | Architecture      |
 | [ADR-0015](./0015-minimal-ui-copy.md)                                   | Minimal UI copy — no explanatory prose, technical parentheticals, or internal sync telemetry in UI chrome            | Accepted               | 2026-12-11 | UI & UX           |
 | [ADR-0016](./0016-stay-in-place-transition-state.md)                    | Stay-in-Place transition state for view-changing actions, open-only Threads, and `/` search vs `#` tag filter        | Accepted               | 2026-04-19 | UI & UX           |
+| [ADR-0017](./0017-data-model-stability-and-compaction.md)               | Additive-only schema/wire migrations, `pref.set` settings sync, and watermark-safe D1 `POST /compact`                | Accepted               | 2026-04-19 | Architecture      |
 
 ## How we track ADRs
 

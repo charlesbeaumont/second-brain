@@ -40,6 +40,7 @@ import { SnippetRow, type ActivePopover } from './SnippetRow.js'
 import {
   applyThemeToDocument,
   loadThemePreference,
+  parseThemePreference,
   resolveActiveTheme,
   saveThemePreference,
   type ThemePreference,
@@ -239,9 +240,24 @@ export const BrainApp = () => {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
+  const applySyncedPrefs = (prefs: Record<string, unknown> | undefined) => {
+    if (!prefs || !('theme' in prefs)) return
+    const parsed = parseThemePreference(prefs.theme)
+    if (!parsed) return
+    setThemePref(parsed)
+    saveThemePreference(parsed)
+  }
+
   const updateThemePreference = (next: ThemePreference) => {
     setThemePref(next)
     saveThemePreference(next)
+    void client
+      .call('sync-oplog', {
+        action: 'pref-set',
+        prefKey: 'theme',
+        prefValue: next,
+      })
+      .catch(() => {})
   }
 
   const triggerSync = (force: boolean) => {
@@ -255,6 +271,11 @@ export const BrainApp = () => {
       .call('sync-oplog', { action: 'sync' })
       .then((res) => {
         setSyncError(null)
+        applySyncedPrefs(
+          'prefs' in res
+            ? (res.prefs as Record<string, unknown> | undefined)
+            : undefined,
+        )
         setSyncStatus({
           enabled: res.enabled,
           cloudUrl: res.cloudUrl,
