@@ -310,6 +310,25 @@ export default (async (based, payload) => {
       : null
   const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
   const meta = getCloudSyncStatusMeta(syncDir)
+  const reduced = reduceOps(ops)
+
+  // Silently trim redundant history / deleted-item tombstones on D1 whenever all active devices are caught up
+  const liveCount =
+    reduced.entities.filter((e) => !e.deleted).length +
+    reduced.snippets.filter((s) => !s.deleted).length +
+    Object.keys(reduced.prefs).length
+  if (
+    cloudConfig &&
+    ops.length >= 200 &&
+    ops.length > Math.ceil(liveCount * 1.35)
+  ) {
+    void compactCloudLog({
+      syncDir,
+      config: cloudConfig,
+      force: false,
+    }).catch(() => {})
+  }
+
   return {
     enabled: true,
     deviceId,
@@ -318,7 +337,7 @@ export default (async (based, payload) => {
     hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
     hasOpenRouterKey,
     lastPulledSeq: cloud?.latestSeq ?? meta.lastPulledSeq,
-    prefs: reduceOps(ops).prefs,
+    prefs: reduced.prefs,
     cloud,
     ...boot,
     ...(result ?? {

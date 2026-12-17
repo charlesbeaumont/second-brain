@@ -1,6 +1,6 @@
 import type { BasedTestFunction } from '@based'
 import { BasedClient } from '@based/sdk/client'
-import { parseSuggestedTagKeys } from '../../functions/suggest-tags/index.js'
+import { scoreSuggestedTags } from '../../functions/suggest-tags/index.js'
 
 export default (async (based, t) => {
   const run = `r${Date.now()}`
@@ -391,22 +391,57 @@ export default (async (based, t) => {
   )
 
   await t.test(
-    'Batch 6: suggest-tags parser strictly filters taxonomy keys and endpoint handles short bodies cleanly',
+    'Batch 6: local semantic decision model scores k-NN vector neighbors and direct mentions without any chat LLM',
     async () => {
-      const allowed = new Set([
-        'person:nora',
-        'project:atlas',
-        'topic:pricing',
-        'topic:hiring',
-      ])
-      const exclude = new Set(['person:nora'])
+      const entities = [
+        {
+          key: 'person:nora',
+          type: 'person' as const,
+          id: 1,
+          name: 'Nora de Vries',
+          slug: 'nora',
+        },
+        {
+          key: 'project:atlas',
+          type: 'project' as const,
+          id: 2,
+          name: 'Atlas',
+          slug: 'atlas',
+        },
+        {
+          key: 'topic:pricing',
+          type: 'topic' as const,
+          id: 3,
+          name: 'Pricing',
+          slug: 'pricing',
+        },
+      ]
 
-      const parsed = parseSuggestedTagKeys(
-        '```json\n{"tags":[{"key":"person:nora","confidence":0.95},{"key":"topic:hiring","confidence":0.61},{"key":"project:invented","confidence":0.99},{"key":"topic:pricing","confidence":0.82},{"key":"project:atlas","confidence":0.91}]}\n```',
-        allowed,
-        exclude,
+      const scored = scoreSuggestedTags({
+        body: 'Sync with Nora on quarterly renewal numbers',
+        entities,
+        neighbors: [
+          { similarity: 0.84, tagKeys: ['project:atlas', 'topic:pricing'] },
+          { similarity: 0.78, tagKeys: ['project:atlas'] },
+          { similarity: 0.31, tagKeys: ['topic:pricing'] },
+        ],
+        excludeKeys: new Set<string>(),
+      })
+      t.deepEqual(
+        scored.map((s) => `${s.type}:${s.slug}`),
+        ['project:atlas', 'topic:pricing', 'person:nora'],
       )
-      t.deepEqual(parsed, ['project:atlas', 'topic:pricing'])
+
+      const excluded = scoreSuggestedTags({
+        body: 'Sync with Nora on Atlas',
+        entities,
+        neighbors: [{ similarity: 0.85, tagKeys: ['project:atlas'] }],
+        excludeKeys: new Set(['project:atlas']),
+      })
+      t.deepEqual(
+        excluded.map((s) => `${s.type}:${s.slug}`),
+        ['person:nora'],
+      )
 
       const shortRes = await based.call('suggest-tags', { body: 'hi' })
       t.deepEqual(shortRes.suggestions, [])
