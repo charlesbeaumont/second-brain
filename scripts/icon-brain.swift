@@ -86,14 +86,14 @@ func twinMindPath(
 
   // Left hemisphere (gently nudged up, crisp straight inner edge)
   let cL = CGPoint(x: c.x, y: c.y + stagger)
+  p.move(to: CGPoint(x: cL.x - gap, y: cL.y + dy))
   p.addArc(center: cL, radius: R, startAngle: .pi - halfAngle, endAngle: .pi + halfAngle, clockwise: false)
-  p.addLine(to: CGPoint(x: rng?.j(cL.x - gap, 2) ?? (cL.x - gap), y: cL.y + dy))
   p.closeSubpath()
 
   // Right hemisphere (gently nudged down, crisp straight inner edge)
   let cR = CGPoint(x: c.x, y: c.y - stagger)
+  p.move(to: CGPoint(x: cR.x + gap, y: cR.y - dy))
   p.addArc(center: cR, radius: R, startAngle: -halfAngle, endAngle: halfAngle, clockwise: false)
-  p.addLine(to: CGPoint(x: rng?.j(cR.x + gap, 2) ?? (cR.x + gap), y: cR.y - dy))
   p.closeSubpath()
 
   return p
@@ -293,8 +293,10 @@ if args.first == "--tray" {
   print("Wrote menu-bar tray icon -> \(out)")
 } else if args.first == "--ios" {
   let out = args.dropFirst().first ?? "clients/ios/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
-  savePng(renderIos(variants[0]), to: out)
-  print("Wrote iOS full-bleed AppIcon -> \(out)")
+  let variantArg = args.dropFirst(2).first
+  let chosen = variantArg.flatMap { name in variants.first { $0.name == name } } ?? variants[0]
+  savePng(renderIos(chosen), to: out)
+  print("Wrote iOS full-bleed AppIcon (\(chosen.name)) -> \(out)")
 } else {
   let outDir = args.first ?? "resources"
   let wanted = Set(args.dropFirst())

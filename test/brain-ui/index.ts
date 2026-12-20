@@ -893,6 +893,40 @@ export default (async (based, t) => {
           ),
         )
         t.ok(workTopic.id > 0)
+
+        // Option C leading kind glyphs: decision renders leading checkmark, no right-side thread/decision chips
+        await based.call('capture-snippet', {
+          body: `${run} Whisper-quiet decision check`,
+          kind: 'decision',
+          topics: [personalTopic.id],
+        })
+        await p4.click('ClusterTabs button', 'Date')
+        await p4.waitFor('SnippetRow', `${run} Whisper-quiet decision check`)
+        const glyphCheck = await p4.exec(({ select }, marker: string) => {
+          const row = select('SnippetRow', marker)[0]
+          const glyph = row?.querySelector('[data-kind-glyph="decision"]')
+          const chipLabels = Array.from(row?.querySelectorAll('button') ?? [])
+            .map((b) => b.textContent?.trim())
+            .filter(Boolean)
+          return {
+            hasDecisionGlyph: Boolean(glyph),
+            hasKindChip:
+              chipLabels.includes('decision') ||
+              chipLabels.includes('thread') ||
+              chipLabels.includes('resolved'),
+          }
+        }, `${run} Whisper-quiet decision check`)
+        t.equal(glyphCheck.hasDecisionGlyph, true)
+        t.equal(glyphCheck.hasKindChip, false)
+
+        await p4.exec(({ select }, marker: string) => {
+          const row = select('SnippetRow', marker)[0]
+          const glyph = row?.querySelector(
+            '[data-kind-glyph="decision"]',
+          ) as HTMLButtonElement | null
+          glyph?.click()
+        }, `${run} Whisper-quiet decision check`)
+        await p4.waitFor('KindPopover')
       } finally {
         await p4.close()
       }

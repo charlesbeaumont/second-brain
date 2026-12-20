@@ -5,6 +5,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { Check } from 'lucide-react'
 import { styled } from '@based'
 import {
   getSnippetTags,
@@ -324,11 +325,18 @@ export const SnippetRow = ({
         {isThread ? (
           <styled.button
             type="button"
-            title={isResolved ? 'Put thread back on radar' : 'Resolve thread'}
+            tabIndex={-1}
+            title={isResolved ? 'Reopen thread' : 'Resolve thread'}
             aria-label={isResolved ? 'Reopen thread' : 'Resolve thread'}
             onClick={(e) => {
               e.stopPropagation()
-              onToggleThread()
+              if (e.altKey) onOpenMetaPopover()
+              else onToggleThread()
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              onOpenMetaPopover()
             }}
             style={{
               width: 16,
@@ -356,8 +364,70 @@ export const SnippetRow = ({
               }}
             />
           </styled.button>
+        ) : snippet.kind === 'decision' ? (
+          <styled.button
+            type="button"
+            tabIndex={-1}
+            title="Decision · click to change kind"
+            aria-label="Decision"
+            data-kind-glyph="decision"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenMetaPopover()
+            }}
+            style={{
+              width: 16,
+              height: 21,
+              flexShrink: 0,
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--chip-decision-fg)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              padding: 0,
+              '&:hover': { opacity: 0.75 },
+            }}
+          >
+            <Check size={12} strokeWidth={2.4} />
+          </styled.button>
         ) : (
-          <div style={{ width: 16, flexShrink: 0 }} />
+          <styled.button
+            type="button"
+            tabIndex={-1}
+            title="Change kind (t)"
+            aria-label="Change kind"
+            data-kind-glyph="thought"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenMetaPopover()
+            }}
+            style={{
+              width: 16,
+              height: 21,
+              flexShrink: 0,
+              border: 'none',
+              background: 'transparent',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              padding: 0,
+              opacity: focused ? 0.45 : 0,
+              transition: 'opacity 120ms ease',
+              '&:hover': { opacity: 0.85 },
+            }}
+          >
+            <span
+              style={{
+                width: 3.5,
+                height: 3.5,
+                borderRadius: 999,
+                background: 'var(--fg-dim)',
+              }}
+            />
+          </styled.button>
         )}
 
         {editing ? (
@@ -462,42 +532,6 @@ export const SnippetRow = ({
           >
             {Math.round(semanticScore * 100)}% match
           </span>
-        )}
-
-        {snippet.kind === 'decision' && (
-          <ChipButton
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onOpenMetaPopover()
-            }}
-            style={{
-              background: 'var(--chip-decision-bg)',
-              color: 'var(--chip-decision-fg)',
-            }}
-          >
-            decision
-          </ChipButton>
-        )}
-
-        {isThread && (
-          <ChipButton
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onOpenMetaPopover()
-            }}
-            style={{
-              background: isResolved
-                ? 'var(--chip-inbox-bg)'
-                : 'var(--chip-thread-bg)',
-              color: isResolved
-                ? 'var(--chip-inbox-fg)'
-                : 'var(--chip-thread-fg)',
-            }}
-          >
-            {isResolved ? 'resolved' : 'thread'}
-          </ChipButton>
         )}
 
         {visibleTags.map((tag) => {

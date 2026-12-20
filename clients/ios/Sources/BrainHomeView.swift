@@ -565,6 +565,12 @@ struct BrainHomeView: View {
             .frame(width: 20, height: 22)
         }
         .accessibilityLabel(isResolved ? "Reopen thread" : "Resolve thread")
+      } else if snippet.kind == .decision {
+        Image(systemName: "checkmark")
+          .font(.system(size: 11, weight: .bold))
+          .foregroundStyle(theme.decisionChip.fg)
+          .frame(width: 20, height: 22)
+          .accessibilityLabel("Decision")
       } else {
         Color.clear.frame(width: 20, height: 1)
       }
@@ -577,20 +583,8 @@ struct BrainHomeView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
 
         HStack(alignment: .center, spacing: 6) {
-          if snippet.kind == .decision || !snippet.tags.isEmpty {
+          if !snippet.tags.isEmpty {
             FlowChips(spacing: 5) {
-              if snippet.kind == .decision {
-                let dec = theme.decisionChip
-                Button("decision") {
-                  if selecting { activateSelection(for: snippet) }
-                  else { assigningSnippet = snippet }
-                }
-                .font(DS.Font.chip)
-                .foregroundStyle(dec.fg)
-                .padding(.horizontal, DS.Space.sm)
-                .padding(.vertical, 3)
-                .background(dec.bg, in: Capsule())
-              }
               ForEach(snippet.tags) { tag in
                 let tone = theme.chipColors(for: tag.type)
                 let name = model.entity(for: tag)?.name ?? tag.slug

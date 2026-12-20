@@ -61,6 +61,7 @@ targets:
         PRODUCT_NAME: 'Second Brain'
         PRODUCT_BUNDLE_IDENTIFIER: com.charlesbeaumont.second-brain.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         TARGETED_DEVICE_FAMILY: '1,2'
 
   SecondBrainShare:

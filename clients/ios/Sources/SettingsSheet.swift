@@ -1,4 +1,15 @@
 import SwiftUI
+import UIKit
+
+private enum AppIconChoice: String, CaseIterable, Identifiable {
+  case washi = ""
+  case kon = "AppIconKon"
+
+  var id: String { rawValue }
+  var title: String { self == .washi ? "Washi" : "Kon" }
+  var previewAsset: String { self == .washi ? "IconPreviewWashi" : "IconPreviewKon" }
+  var alternateName: String? { self == .washi ? nil : rawValue }
+}
 
 struct SettingsSheet: View {
   @Bindable var model: BrainModel
@@ -8,6 +19,22 @@ struct SettingsSheet: View {
   @State private var urlInput = ""
   @State private var tokenInput = ""
   @State private var encKeyInput = ""
+  @State private var selectedIcon: AppIconChoice =
+    UIApplication.shared.alternateIconName == "AppIconKon" ? .kon : .washi
+
+  private func selectAppIcon(_ choice: AppIconChoice) {
+    guard selectedIcon != choice else { return }
+    selectedIcon = choice
+    guard UIApplication.shared.supportsAlternateIcons else { return }
+    UIApplication.shared.setAlternateIconName(choice.alternateName) { err in
+      if let err {
+        Task { @MainActor in
+          model.lastError = err.localizedDescription
+          selectedIcon = UIApplication.shared.alternateIconName == "AppIconKon" ? .kon : .washi
+        }
+      }
+    }
+  }
 
   var body: some View {
     NavigationStack {
@@ -19,6 +46,36 @@ struct SettingsSheet: View {
               Text(preset.name).tag(preset.name)
             }
           }
+
+          HStack {
+            Text("App Icon")
+            Spacer()
+            HStack(spacing: 12) {
+              ForEach(AppIconChoice.allCases) { choice in
+                let active = selectedIcon == choice
+                Button {
+                  selectAppIcon(choice)
+                } label: {
+                  VStack(spacing: 4) {
+                    Image(choice.previewAsset)
+                      .resizable()
+                      .scaledToFit()
+                      .frame(width: 44, height: 44)
+                      .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                      .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                          .stroke(active ? theme.accent : theme.border, lineWidth: active ? 2 : 1)
+                      )
+                    Text(choice.title)
+                      .font(.system(size: 11, weight: active ? .semibold : .regular))
+                      .foregroundStyle(active ? theme.fg : theme.fgSecondary)
+                  }
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
+          .padding(.vertical, 4)
         }
 
         Section("Sync") {
