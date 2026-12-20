@@ -36,7 +36,7 @@ export default (async (based, t) => {
     capturedAt: Date.now() - 45 * day,
   })
 
-  const page = await based.browser.open(url)
+  const page = await based.browser.open(url, { layout: true })
   await page.waitFor('BrainApp')
   await page.waitFor('SnippetRow', `${run} Raise pricing`)
 
@@ -376,7 +376,7 @@ export default (async (based, t) => {
         capturedAt: Date.now() - 2 * day,
       })
 
-      const page = await based.browser.open(url)
+      const page = await based.browser.open(url, { layout: true })
       await page.waitFor('BrainApp')
 
       await page.click('ClusterTabs button', 'Threads')
@@ -666,7 +666,7 @@ export default (async (based, t) => {
         kind: 'thread',
       })
 
-      const p2 = await based.browser.open(url)
+      const p2 = await based.browser.open(url, { layout: true })
       try {
         await p2.waitFor('BrainApp')
 
@@ -785,23 +785,22 @@ export default (async (based, t) => {
         await p2.click('ManagePopover button', 'Taxonomy')
         await p2.click('ManagePopover button', 'Topics')
         await p2.until(
-          ({ select }, name: string) =>
-            select('ManagePopover button', name).length >= 1,
-          'TempDel topic appears in Taxonomy',
+          ({ select }, name: string) => {
+            const rows = Array.from(select('ManagePopover div'))
+            const row = rows.find(
+              (el) =>
+                el.textContent?.includes(name) &&
+                el.querySelectorAll('button').length === 4,
+            )
+            const delBtn = Array.from(
+              row?.querySelectorAll('button') ?? [],
+            ).find((b) => b.textContent?.trim() === 'Delete')
+            delBtn?.click()
+            return delBtn !== undefined
+          },
+          'TempDel row Delete button clicked',
           `TempDel ${run}`,
         )
-        await p2.exec(({ select }, name: string) => {
-          const rows = Array.from(select('ManagePopover div'))
-          const row = rows.find(
-            (el) =>
-              el.textContent?.includes(name) &&
-              el.querySelectorAll('button').length === 4,
-          )
-          const delBtn = Array.from(row?.querySelectorAll('button') ?? []).find(
-            (b) => b.textContent?.trim() === 'Delete',
-          )
-          delBtn?.click()
-        }, `TempDel ${run}`)
 
         await p2.waitFor('ManagePopover [data-delete-entity-dialog]')
         await p2.click(
@@ -837,7 +836,7 @@ export default (async (based, t) => {
         scope: 'personal',
       })
 
-      const p4 = await based.browser.open(url)
+      const p4 = await based.browser.open(url, { layout: true })
       try {
         await p4.waitFor('BrainApp')
         await p4.click('ClusterTabs button', 'Topics')
