@@ -4,6 +4,7 @@ struct AssignSheet: View {
   @Bindable var model: BrainModel
   let theme: BrainTheme
   let snippetId: String
+  var onClose: (() -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @State private var draftBody = ""
@@ -11,6 +12,10 @@ struct AssignSheet: View {
   @State private var query = ""
   @State private var createType: EntityType = .project
   @State private var frozenEntityIds: [String] = []
+
+  private func closePanel() {
+    if let onClose { onClose() } else { dismiss() }
+  }
 
   private var snippet: BrainSnippet? {
     model.snippets.first { $0.uuid == snippetId }
@@ -122,10 +127,21 @@ struct AssignSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItemGroup(placement: .cancellationAction) {
+            if onClose != nil {
+              Button {
+                saveAndFlush(snippet)
+                closePanel()
+              } label: {
+                Image(systemName: "chevron.left")
+                  .font(.system(size: 16, weight: .semibold))
+                  .foregroundStyle(theme.fgSecondary)
+              }
+              .accessibilityLabel("Back")
+            }
             if snippet.isArchived {
               Button(role: .destructive) {
                 model.deleteSnippet(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "trash")
                   .foregroundStyle(.red)
@@ -134,7 +150,7 @@ struct AssignSheet: View {
 
               Button {
                 model.toggleArchive(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "arrow.uturn.backward")
                   .foregroundStyle(theme.fgSecondary)
@@ -143,7 +159,7 @@ struct AssignSheet: View {
             } else {
               Button {
                 model.toggleArchive(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "archivebox")
                   .foregroundStyle(theme.fgSecondary)
@@ -154,7 +170,7 @@ struct AssignSheet: View {
           ToolbarItem(placement: .confirmationAction) {
             Button("Done") {
               saveAndFlush(snippet)
-              dismiss()
+              closePanel()
             }
             .fontWeight(.semibold)
           }

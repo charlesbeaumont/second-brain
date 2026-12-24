@@ -14,6 +14,7 @@ struct BrainHomeView: View {
   @State private var captureRequest: CaptureRequest?
   @State private var settingsPresented = false
   @State private var assigningSnippet: BrainSnippet?
+  @State private var panelDragOffset: CGFloat = 0
 
   private let captureBridge = QuickCaptureBridge.shared
 
@@ -28,41 +29,109 @@ struct BrainHomeView: View {
   }
 
   var body: some View {
-    ZStack(alignment: .bottom) {
-      theme.bg.ignoresSafeArea()
+    GeometryReader { geo in
+      let screenW = max(geo.size.width, 1)
+      let panelOpen = assigningSnippet != nil
+      let dismissProgress = panelOpen ? min(max(panelDragOffset / screenW, 0), 1) : 1
+      let parallaxOffset = panelOpen ? -screenW * 0.28 * (1 - dismissProgress) : 0
+      let dimOpacity = panelOpen ? 0.14 * (1 - dismissProgress) : 0
 
-      VStack(spacing: 0) {
-        headerBar
-        tabsBar
-        if let selected = model.selectedEntity {
-          selectedEntityBar(selected)
-        }
-        Divider().overlay(theme.border)
-        contentBody
-      }
+      ZStack(alignment: .leading) {
+        ZStack(alignment: .bottom) {
+          theme.bg.ignoresSafeArea()
 
-      if selecting {
-        bulkActionBar
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-      } else {
-        HStack {
-          Spacer()
-          Button {
-            captureRequest = CaptureRequest(text: "")
-          } label: {
-            Image(systemName: "plus")
-          .font(.system(size: 20, weight: .semibold))
-          .foregroundStyle(.white)
-          .frame(width: DS.Control.fab, height: DS.Control.fab)
-          .background(theme.accent, in: Circle())
-          .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+          VStack(spacing: 0) {
+            headerBar
+              .zIndex(2)
+            tabsBar
+              .zIndex(2)
+            if let selected = model.selectedEntity {
+              selectedEntityBar(selected)
+                .zIndex(2)
+            }
+            Divider().overlay(theme.border)
+              .zIndex(2)
+            contentBody
+              .zIndex(1)
+          }
+
+          if selecting {
+            bulkActionBar
+              .transition(.move(edge: .bottom).combined(with: .opacity))
+          } else {
+            HStack {
+              Spacer()
+              Button {
+                captureRequest = CaptureRequest(text: "")
+              } label: {
+                Image(systemName: "plus")
+                  .font(.system(size: 20, weight: .semibold))
+                  .foregroundStyle(.white)
+                  .frame(width: DS.Control.fab, height: DS.Control.fab)
+                  .background(theme.accent, in: Circle())
+                  .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+              }
+              .padding(.trailing, DS.Space.xl)
+              .padding(.bottom, DS.Space.xl)
+              .accessibilityLabel("New capture")
+            }
+            .transition(.scale.combined(with: .opacity))
+          }
         }
-        .padding(.trailing, DS.Space.xl)
-        .padding(.bottom, DS.Space.xl)
-          .accessibilityLabel("New capture")
+        .offset(x: parallaxOffset)
+        .overlay {
+          if panelOpen {
+            Color.black
+              .opacity(dimOpacity)
+              .ignoresSafeArea()
+              .allowsHitTesting(false)
+          }
         }
-        .transition(.scale.combined(with: .opacity))
+        .allowsHitTesting(!panelOpen)
+
+        if let snippet = assigningSnippet {
+          AssignSheet(
+            model: model,
+            theme: theme,
+            snippetId: snippet.uuid,
+            onClose: { closeAssignPanel() }
+          )
+          .frame(width: geo.size.width, height: geo.size.height)
+          .background(theme.bg.ignoresSafeArea())
+          .shadow(color: .black.opacity(0.18 * (1 - dismissProgress)), radius: 18, x: -6)
+          .offset(x: panelDragOffset)
+          .simultaneousGesture(
+            DragGesture(minimumDistance: 16, coordinateSpace: .global)
+              .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard dx > 0, dx > abs(dy) * 1.4 else { return }
+                panelDragOffset = dx
+              }
+              .onEnded { value in
+                guard panelDragOffset > 0 else { return }
+                let predicted = value.predictedEndTranslation.width
+                if panelDragOffset > screenW * 0.30 || predicted > screenW * 0.45 {
+                  withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    panelDragOffset = screenW
+                  }
+                  Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 240_000_000)
+                    assigningSnippet = nil
+                    panelDragOffset = 0
+                  }
+                } else {
+                  withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                    panelDragOffset = 0
+                  }
+                }
+              }
+          )
+          .transition(.move(edge: .trailing))
+          .zIndex(10)
+        }
       }
+      .animation(.spring(response: 0.34, dampingFraction: 0.88), value: assigningSnippet?.uuid)
     }
     .animation(.spring(response: 0.28, dampingFraction: 0.85), value: selecting)
     .preferredColorScheme(model.themeName == "System" ? nil : (theme.isDark ? .dark : .light))
@@ -87,9 +156,6 @@ struct BrainHomeView: View {
         initialText: req.text
       )
     }
-    .sheet(item: $assigningSnippet) { snippet in
-      AssignSheet(model: model, theme: theme, snippetId: snippet.uuid)
-    }
     .sheet(isPresented: $settingsPresented) {
       SettingsSheet(model: model, theme: theme)
     }
@@ -106,6 +172,20 @@ struct BrainHomeView: View {
       }
     } message: {
       Text("Permanently delete \(model.archivedSnippets.count) archived item\(model.archivedSnippets.count == 1 ? "" : "s")?")
+    }
+  }
+
+  private func openAssignPanel(for snippet: BrainSnippet) {
+    panelDragOffset = 0
+    withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+      assigningSnippet = snippet
+    }
+  }
+
+  private func closeAssignPanel() {
+    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+      assigningSnippet = nil
+      panelDragOffset = 0
     }
   }
 
@@ -278,6 +358,7 @@ struct BrainHomeView: View {
     let sections = model.directorySections()
     return GooeyRefreshScrollView(
       accent: theme.accent,
+      bg: theme.bg,
       isRefreshing: model.isSyncing,
       onRefresh: { await model.syncNow() }
     ) {
@@ -367,6 +448,7 @@ struct BrainHomeView: View {
     let computed = model.sections()
     return GooeyRefreshScrollView(
       accent: theme.accent,
+      bg: theme.bg,
       isRefreshing: model.isSyncing,
       onRefresh: { await model.syncNow() }
     ) {
@@ -404,7 +486,7 @@ struct BrainHomeView: View {
                 if selecting {
                   activateSelection(for: snippet)
                 } else {
-                  assigningSnippet = snippet
+                  openAssignPanel(for: snippet)
                 }
               }
               Divider().overlay(theme.border).padding(.leading, 36)
@@ -590,7 +672,7 @@ struct BrainHomeView: View {
                 let name = model.entity(for: tag)?.name ?? tag.slug
                 Button(name) {
                   if selecting { activateSelection(for: snippet) }
-                  else { assigningSnippet = snippet }
+                  else { openAssignPanel(for: snippet) }
                 }
                 .font(DS.Font.chip)
                 .foregroundStyle(tone.fg)
@@ -641,7 +723,7 @@ struct BrainHomeView: View {
   }
 }
 
-/// Things 3-inspired subtle horizontal swipe gesture from the right edge that enters
+/// Things 3-inspired subtle horizontal pull-to-the-right gesture that enters
 /// multi-selection mode with a vertically centered right-side indicator (zero line-wrap shift).
 private struct SwipeSelectableRow<Content: View>: View {
   let isSelecting: Bool
@@ -657,20 +739,20 @@ private struct SwipeSelectableRow<Content: View>: View {
   private let triggerThreshold: CGFloat = 62
 
   var body: some View {
-    ZStack(alignment: .trailing) {
-      if !isSelecting && dragOffset < -8 {
-        let progress = min(abs(dragOffset) / triggerThreshold, 1.0)
+    ZStack(alignment: .leading) {
+      if !isSelecting && dragOffset > 8 {
+        let progress = min(dragOffset / triggerThreshold, 1.0)
         Image(systemName: "checkmark.circle.fill")
           .font(.system(size: 20, weight: .medium))
           .foregroundStyle(accent)
           .scaleEffect(0.65 + progress * 0.35)
           .opacity(progress)
-          .padding(.trailing, 18)
+          .padding(.leading, 18)
       }
 
       content()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? hover : .clear)
+        .background(isSelected ? hover : bg)
         .overlay(alignment: .trailing) {
           if isSelecting {
             ZStack {
@@ -694,10 +776,10 @@ private struct SwipeSelectableRow<Content: View>: View {
           guard !isSelecting, !didTrigger else { return }
           let dx = value.translation.width
           let dy = value.translation.height
-          guard dx < 0, abs(dx) > abs(dy) * 2.0 else { return }
-          let rubber = -min(abs(dx) * 0.55, 74)
+          guard dx > 0, dx > abs(dy) * 2.0 else { return }
+          let rubber = min(dx * 0.55, 74)
           dragOffset = rubber
-          if abs(rubber) >= triggerThreshold {
+          if rubber >= triggerThreshold {
             didTrigger = true
             onActivateSelection()
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
