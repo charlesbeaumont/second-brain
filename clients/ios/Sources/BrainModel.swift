@@ -56,10 +56,13 @@ final class BrainModel {
   private static let mruStorageKey = "second-brain.mru-tags"
 
   let store = SyncStore()
+  let semanticIndex = SemanticIndex()
 
   var entities: [BrainEntity] = []
   var snippets: [BrainSnippet] = []
   var prefs: [String: String] = [:]
+  var semanticScores: [String: Double] = [:]
+  var semanticExtraUuids: [String] = []
   var opCount: Int = 0
   var fileCount: Int = 0
   var lastPulledSeq: Int = 0
@@ -76,7 +79,13 @@ final class BrainModel {
       }
     }
   }
-  var searchText: String = ""
+  var searchText: String = "" {
+    didSet {
+      if searchText != oldValue {
+        scheduleSemanticSearch()
+      }
+    }
+  }
   var selectedEntity: BrainEntity? {
     didSet {
       if selectedEntity?.id != oldValue?.id {
@@ -101,6 +110,8 @@ final class BrainModel {
 
   private var entityLookup: [String: BrainEntity] = [:]
   private var debounceTask: Task<Void, Never>?
+  private var indexTask: Task<Void, Never>?
+  private var semanticSearchTask: Task<Void, Never>?
 
   init() {
     reloadLocal()
@@ -121,6 +132,51 @@ final class BrainModel {
     lastSyncedAt = loaded.lastSyncedAt
     entityLookup = Dictionary(uniqueKeysWithValues: entities.map { ($0.id, $0) })
     applySyncedThemeIfPresent()
+    scheduleSemanticIndexing()
+  }
+
+  private func scheduleSemanticIndexing() {
+    let snapshot = snippets
+    let idx = semanticIndex
+    indexTask?.cancel()
+    indexTask = Task.detached(priority: .utility) {
+      await idx.index(snippets: snapshot)
+      await MainActor.run { [weak self] in
+        guard let self, self.searchText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return }
+        self.scheduleSemanticSearch()
+      }
+    }
+  }
+
+  private func scheduleSemanticSearch() {
+    semanticSearchTask?.cancel()
+    let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard q.count >= 3 else {
+      semanticScores = [:]
+      semanticExtraUuids = []
+      return
+    }
+    let candidates = baseViewSnippets()
+    let exactIds = Set(filteredSnippets().map(\.uuid))
+    let idx = semanticIndex
+    semanticSearchTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 160_000_000)
+      guard !Task.isCancelled else { return }
+      let hits = await idx.search(query: q, candidates: candidates, excluding: exactIds)
+      guard !Task.isCancelled, let self else { return }
+      var scores: [String: Double] = [:]
+      var uuids: [String] = []
+      for hit in hits {
+        scores[hit.uuid] = hit.score
+        uuids.append(hit.uuid)
+      }
+      self.semanticScores = scores
+      self.semanticExtraUuids = uuids
+    }
+  }
+
+  func suggestTags(for snippet: BrainSnippet) async -> [LocalTagSuggestion] {
+    await semanticIndex.suggestTags(for: snippet, allSnippets: snippets, entities: entities)
   }
 
   private func applySyncedThemeIfPresent() {
@@ -310,9 +366,8 @@ final class BrainModel {
     return false
   }
 
-  func filteredSnippets() -> [BrainSnippet] {
-    let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return snippets.filter { snippet in
+  private func baseViewSnippets() -> [BrainSnippet] {
+    snippets.filter { snippet in
       if activeTab == .logbook {
         if !snippet.isArchived { return false }
       } else if snippet.isArchived {
@@ -324,6 +379,13 @@ final class BrainModel {
         let isOpen = snippet.kind == .thread && snippet.status == .open
         if !isOpen && !retainedUuids.contains(snippet.uuid) { return false }
       }
+      return true
+    }
+  }
+
+  func filteredSnippets() -> [BrainSnippet] {
+    let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return baseViewSnippets().filter { snippet in
       if !q.isEmpty {
         if snippet.body.lowercased().contains(q) { return true }
         if snippet.kind.rawValue.hasPrefix(q) { return true }
@@ -338,8 +400,16 @@ final class BrainModel {
   }
 
   func sections() -> (sections: [SnippetSection], remainingOlder: Int) {
-    let items = filteredSnippets()
+    let exactItems = filteredSnippets()
     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    var items = exactItems
+    if q.count >= 3 && !semanticExtraUuids.isEmpty {
+      let byUuid = Dictionary(uniqueKeysWithValues: baseViewSnippets().map { ($0.uuid, $0) })
+      let exactSet = Set(exactItems.map(\.uuid))
+      for uuid in semanticExtraUuids where !exactSet.contains(uuid) {
+        if let hit = byUuid[uuid] { items.append(hit) }
+      }
+    }
 
     if activeTab == .logbook {
       let sorted = items.sorted { ($0.archivedAt ?? $0.createdAt) > ($1.archivedAt ?? $1.createdAt) }

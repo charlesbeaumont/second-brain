@@ -665,8 +665,17 @@ struct BrainHomeView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
 
         HStack(alignment: .center, spacing: 6) {
-          if !snippet.tags.isEmpty {
+          let semScore = model.semanticScores[snippet.uuid]
+          if semScore != nil || !snippet.tags.isEmpty {
             FlowChips(spacing: 5) {
+              if let score = semScore {
+                Text("\(Int((score * 100).rounded()))% match")
+                  .font(DS.Font.chip)
+                  .foregroundStyle(theme.accent)
+                  .padding(.horizontal, DS.Space.sm)
+                  .padding(.vertical, 3)
+                  .background(theme.accent.opacity(0.14), in: Capsule())
+              }
               ForEach(snippet.tags) { tag in
                 let tone = theme.chipColors(for: tag.type)
                 let name = model.entity(for: tag)?.name ?? tag.slug

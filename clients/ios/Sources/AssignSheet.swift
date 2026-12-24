@@ -12,6 +12,7 @@ struct AssignSheet: View {
   @State private var query = ""
   @State private var createType: EntityType = .project
   @State private var frozenEntityIds: [String] = []
+  @State private var suggestions: [LocalTagSuggestion] = []
 
   private func closePanel() {
     if let onClose { onClose() } else { dismiss() }
@@ -73,6 +74,36 @@ struct AssignSheet: View {
             }
 
             Section("Labels") {
+              let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+              let visibleSuggestions = trimmedQuery.isEmpty
+                ? suggestions.filter { !snippet.tags.contains($0.entity.tagRef) }
+                : []
+              if !visibleSuggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                  HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                      .font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(theme.fgDim)
+                    ForEach(visibleSuggestions) { sug in
+                      let tone = theme.chipColors(for: sug.entity.type)
+                      Button {
+                        model.toggleTag(snippet, entity: sug.entity)
+                      } label: {
+                        Text("+ \(sug.entity.name)")
+                          .font(.system(size: 12, weight: .medium))
+                          .foregroundStyle(tone.fg)
+                          .padding(.horizontal, 9)
+                          .padding(.vertical, 4)
+                          .background(tone.bg, in: Capsule())
+                      }
+                      .buttonStyle(.plain)
+                    }
+                  }
+                  .padding(.vertical, 2)
+                }
+                .listRowBackground(theme.surface)
+              }
+
               ForEach(matchingEntities(for: snippet)) { entity in
                 let checked = snippet.tags.contains(entity.tagRef)
                 let tone = theme.chipColors(for: entity.type)
@@ -197,6 +228,9 @@ struct AssignSheet: View {
               }
               .map(\.id)
           }
+        }
+        .task(id: snippet.uuid) {
+          suggestions = await model.suggestTags(for: snippet)
         }
         .onDisappear {
           if let current = self.snippet {
