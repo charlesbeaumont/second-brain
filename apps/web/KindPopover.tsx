@@ -56,9 +56,8 @@ export const KindPopover = ({
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'absolute',
-        right: 0,
-        top: '100%',
-        marginTop: 6,
+        right: 10,
+        top: 36,
         width: 210,
         background: 'var(--surface)',
         border: '1px solid var(--border-strong)',

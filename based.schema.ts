@@ -21,6 +21,10 @@ const person = {
       maxBytes: 120,
       description: 'Optional role or context, e.g. Staff Engineer.',
     },
+    archivedAt: {
+      type: 'timestamp',
+      description: 'When this person was archived (0/unset when active).',
+    },
     updatedAt: {
       type: 'timestamp',
       on: 'update',
@@ -63,6 +67,10 @@ const project = {
       maxBytes: 400,
       description: 'Optional short summary of the project.',
     },
+    archivedAt: {
+      type: 'timestamp',
+      description: 'When this project was archived (0/unset when active).',
+    },
     updatedAt: {
       type: 'timestamp',
       on: 'update',
@@ -88,10 +96,20 @@ const topic = {
       required: true,
       description: 'Unique normalized slug for fast lookup and deduplication.',
     },
+    scope: {
+      type: 'enum',
+      enum: ['work', 'personal'],
+      default: 'work',
+      description: 'Whether this topic is work or personal.',
+    },
     description: {
       type: 'string',
       maxBytes: 400,
       description: 'Optional short description of this topic or forum.',
+    },
+    archivedAt: {
+      type: 'timestamp',
+      description: 'When this topic was archived (0/unset when active).',
     },
     updatedAt: {
       type: 'timestamp',

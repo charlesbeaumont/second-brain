@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Plus } from 'lucide-react'
 import { styled } from '@based'
 import type {
   EntitySummary,
@@ -67,17 +68,27 @@ export type ManagePopoverProps = {
     id?: number
     name: string
     role?: string | null
+    description?: string | null
     scope?: ProjectScope
     status?: ProjectStatus
+    archived?: boolean
   }) => void
-  onDeleteEntity: (type: EntityType, id: number) => void
+  onDeleteEntity: (
+    type: EntityType,
+    id: number,
+    mode?: 'detach' | 'archive-exclusive',
+  ) => void
   onFilterTag: (tag: EntityTag) => void
   onChangeThemePreference: (pref: ThemePreference) => void
   onClose: () => void
 }
 
 const smallBtnStyle = {
-  padding: '4px 9px',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  height: 28,
+  padding: '0px 9px',
   borderRadius: 6,
   border: '1px solid var(--border)',
   background: 'var(--bg)',
@@ -86,6 +97,28 @@ const smallBtnStyle = {
   cursor: 'pointer',
   whiteSpace: 'nowrap',
   '&:hover': { background: 'var(--surface-hover)', color: 'var(--fg)' },
+} as const
+
+const controlStyle = {
+  height: 30,
+  padding: '0px 8px',
+  borderRadius: 7,
+  border: '1px solid var(--border)',
+  background: 'var(--bg)',
+  color: 'var(--fg)',
+  fontSize: 12,
+  outline: 'none',
+} as const
+
+const rowControlStyle = {
+  height: 28,
+  padding: '0px 8px',
+  borderRadius: 6,
+  border: '1px solid var(--border)',
+  background: 'var(--surface)',
+  color: 'var(--fg)',
+  fontSize: 12,
+  outline: 'none',
 } as const
 
 export const ManagePopover = ({
@@ -114,15 +147,19 @@ export const ManagePopover = ({
   const [tab, setTab] = useState<ManageTab>('settings')
   const [taxonomyFilter, setTaxonomyFilter] = useState<TaxonomyFilter>('all')
   const [taxonomyQuery, setTaxonomyQuery] = useState('')
+  const [addOpen, setAddOpen] = useState(false)
   const [newType, setNewType] = useState<EntityType>('topic')
   const [newName, setNewName] = useState('')
   const [newRole, setNewRole] = useState('')
+  const [newDescription, setNewDescription] = useState('')
   const [newScope, setNewScope] = useState<ProjectScope>('work')
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editRole, setEditRole] = useState('')
+  const [editDescription, setEditDescription] = useState('')
   const [editScope, setEditScope] = useState<ProjectScope>('work')
   const [editStatus, setEditStatus] = useState<ProjectStatus>('active')
+  const [pendingDelete, setPendingDelete] = useState<EntitySummary | null>(null)
   const [jsonText, setJsonText] = useState(() =>
     JSON.stringify(activeTheme, null, 2),
   )
@@ -154,6 +191,29 @@ export const ManagePopover = ({
         a.name.localeCompare(b.name),
     )
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (pendingDelete) {
+        setPendingDelete(null)
+        return
+      }
+      if (addOpen) {
+        setAddOpen(false)
+        return
+      }
+      if (editingKey) {
+        setEditingKey(null)
+        return
+      }
+      onClose()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [pendingDelete, addOpen, editingKey, onClose])
+
   const addEntity = () => {
     const clean = newName.trim()
     if (!clean) return
@@ -163,16 +223,26 @@ export const ManagePopover = ({
       ...(newType === 'person' && newRole.trim()
         ? { role: newRole.trim() }
         : {}),
-      ...(newType === 'project' ? { scope: newScope, status: 'active' } : {}),
+      ...(newType !== 'person' && newDescription.trim()
+        ? { description: newDescription.trim() }
+        : {}),
+      ...(newType === 'project'
+        ? { scope: newScope, status: 'active' }
+        : newType === 'topic'
+          ? { scope: newScope }
+          : {}),
     })
     setNewName('')
     setNewRole('')
+    setNewDescription('')
+    setAddOpen(false)
   }
 
   const startEdit = (entity: EntitySummary) => {
     setEditingKey(`${entity.type}:${entity.id}`)
     setEditName(entity.name)
     setEditRole(entity.role ?? '')
+    setEditDescription(entity.description ?? '')
     setEditScope(entity.scope ?? 'work')
     setEditStatus(entity.status ?? 'active')
   }
@@ -184,9 +254,14 @@ export const ManagePopover = ({
       id: entity.id,
       name: editName.trim(),
       ...(entity.type === 'person' ? { role: editRole.trim() || null } : {}),
+      ...(entity.type !== 'person'
+        ? { description: editDescription.trim() || null }
+        : {}),
       ...(entity.type === 'project'
         ? { scope: editScope, status: editStatus }
-        : {}),
+        : entity.type === 'topic'
+          ? { scope: editScope }
+          : {}),
     })
     setEditingKey(null)
   }
@@ -696,123 +771,265 @@ export const ManagePopover = ({
                     )
                   })}
                 </div>
-                <input
-                  value={taxonomyQuery}
-                  onChange={(e) => setTaxonomyQuery(e.target.value)}
-                  placeholder="Filter..."
+                <div
                   style={{
-                    width: 150,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                    color: 'var(--fg)',
-                    fontSize: 12,
-                    outline: 'none',
-                  }}
-                />
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  gap: 6,
-                  marginBottom: 12,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <select
-                  value={newType}
-                  onChange={(e) => setNewType(e.target.value as EntityType)}
-                  style={{
-                    padding: '6px 8px',
-                    borderRadius: 7,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                    color: 'var(--fg)',
-                    fontSize: 12,
+                    position: 'relative',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
                   }}
                 >
-                  <option value="person">Person</option>
-                  <option value="project">Project</option>
-                  <option value="topic">Topic</option>
-                </select>
-                <input
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') addEntity()
-                  }}
-                  placeholder={`Add ${ENTITY_LABEL[newType].toLowerCase()}...`}
-                  style={{
-                    flex: 1,
-                    minWidth: 160,
-                    padding: '6px 10px',
-                    borderRadius: 7,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                    color: 'var(--fg)',
-                    fontSize: 13,
-                    outline: 'none',
-                  }}
-                />
-                {newType === 'person' && (
                   <input
-                    value={newRole}
-                    onChange={(e) => setNewRole(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') addEntity()
-                    }}
-                    placeholder="Role (optional)"
+                    value={taxonomyQuery}
+                    onChange={(e) => setTaxonomyQuery(e.target.value)}
+                    placeholder="Filter..."
                     style={{
+                      ...controlStyle,
                       width: 140,
-                      padding: '6px 10px',
-                      borderRadius: 7,
-                      border: '1px solid var(--border)',
-                      background: 'var(--bg)',
-                      color: 'var(--fg)',
-                      fontSize: 13,
-                      outline: 'none',
                     }}
                   />
-                )}
-                {newType === 'project' && (
-                  <select
-                    value={newScope}
-                    onChange={(e) =>
-                      setNewScope(e.target.value as ProjectScope)
-                    }
+                  <styled.button
+                    type="button"
+                    onClick={() => {
+                      if (taxonomyFilter !== 'all') setNewType(taxonomyFilter)
+                      setAddOpen((v) => !v)
+                    }}
                     style={{
-                      padding: '6px 8px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      height: 30,
+                      padding: '0px 10px',
                       borderRadius: 7,
-                      border: '1px solid var(--border)',
-                      background: 'var(--bg)',
-                      color: 'var(--fg)',
+                      border: 'none',
+                      background: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      '&:hover': { background: 'var(--accent-hover)' },
+                    }}
+                  >
+                    <Plus size={13} strokeWidth={2.2} />
+                    <span>Add</span>
+                  </styled.button>
+
+                  {addOpen && (
+                    <div
+                      data-taxonomy-add-popover
+                      style={{
+                        position: 'absolute',
+                        top: 36,
+                        right: 0,
+                        width: 280,
+                        padding: 12,
+                        borderRadius: 10,
+                        background: 'var(--surface)',
+                        border: '1px solid var(--border-strong)',
+                        boxShadow: 'var(--shadow-popover)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        zIndex: 20,
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <select
+                          aria-label="Entity type"
+                          value={newType}
+                          onChange={(e) =>
+                            setNewType(e.target.value as EntityType)
+                          }
+                          style={{
+                            ...controlStyle,
+                            flex: 1,
+                          }}
+                        >
+                          <option value="person">Person</option>
+                          <option value="project">Project</option>
+                          <option value="topic">Topic</option>
+                        </select>
+                        {(newType === 'project' || newType === 'topic') && (
+                          <select
+                            aria-label="Scope"
+                            value={newScope}
+                            onChange={(e) =>
+                              setNewScope(e.target.value as ProjectScope)
+                            }
+                            style={{
+                              ...controlStyle,
+                              flex: 1,
+                            }}
+                          >
+                            <option value="work">Work</option>
+                            <option value="personal">Personal</option>
+                          </select>
+                        )}
+                      </div>
+                      <input
+                        autoFocus
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') addEntity()
+                        }}
+                        placeholder={`Add ${ENTITY_LABEL[newType].toLowerCase()}...`}
+                        style={{
+                          ...controlStyle,
+                          width: '100%',
+                          fontSize: 13,
+                        }}
+                      />
+                      {newType === 'person' && (
+                        <input
+                          value={newRole}
+                          onChange={(e) => setNewRole(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') addEntity()
+                          }}
+                          placeholder="Role (optional)"
+                          style={{
+                            ...controlStyle,
+                            width: '100%',
+                            fontSize: 13,
+                          }}
+                        />
+                      )}
+                      {newType !== 'person' && (
+                        <input
+                          value={newDescription}
+                          onChange={(e) => setNewDescription(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') addEntity()
+                          }}
+                          placeholder="Description (optional)"
+                          style={{
+                            ...controlStyle,
+                            width: '100%',
+                            fontSize: 12,
+                          }}
+                        />
+                      )}
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'flex-end',
+                          gap: 6,
+                        }}
+                      >
+                        <styled.button
+                          type="button"
+                          onClick={() => setAddOpen(false)}
+                          style={{ ...smallBtnStyle, height: 30 }}
+                        >
+                          Cancel
+                        </styled.button>
+                        <styled.button
+                          type="button"
+                          onClick={addEntity}
+                          disabled={!newName.trim()}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            height: 30,
+                            padding: '0px 12px',
+                            borderRadius: 6,
+                            border: 'none',
+                            background: 'var(--accent)',
+                            color: 'var(--accent-fg)',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: newName.trim() ? 'pointer' : 'default',
+                            opacity: newName.trim() ? 1 : 0.55,
+                            '&:hover': { background: 'var(--accent-hover)' },
+                          }}
+                        >
+                          Create
+                        </styled.button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {pendingDelete && (
+                <div
+                  data-delete-entity-dialog
+                  style={{
+                    marginBottom: 10,
+                    padding: '10px 12px',
+                    borderRadius: 9,
+                    background: 'var(--bg)',
+                    border: '1px solid var(--border-strong)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
                       fontSize: 12,
                     }}
                   >
-                    <option value="work">Work</option>
-                    <option value="personal">Personal</option>
-                  </select>
-                )}
-                <styled.button
-                  type="button"
-                  onClick={addEntity}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 7,
-                    border: 'none',
-                    background: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    '&:hover': { background: 'var(--accent-hover)' },
-                  }}
-                >
-                  Add
-                </styled.button>
-              </div>
+                    <span style={{ fontWeight: 600, color: 'var(--fg)' }}>
+                      {pendingDelete.name}
+                    </span>
+                    <span style={{ color: 'var(--fg-dim)' }}>
+                      {pendingDelete.count}{' '}
+                      {pendingDelete.count === 1 ? 'snippet' : 'snippets'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    <styled.button
+                      type="button"
+                      onClick={() => {
+                        onDeleteEntity(
+                          pendingDelete.type,
+                          pendingDelete.id,
+                          'detach',
+                        )
+                        setPendingDelete(null)
+                      }}
+                      style={smallBtnStyle}
+                    >
+                      Detach label
+                    </styled.button>
+                    <styled.button
+                      type="button"
+                      onClick={() => {
+                        onDeleteEntity(
+                          pendingDelete.type,
+                          pendingDelete.id,
+                          'archive-exclusive',
+                        )
+                        setPendingDelete(null)
+                      }}
+                      style={{
+                        ...smallBtnStyle,
+                        borderColor: 'var(--danger)',
+                        background: 'var(--danger-bg)',
+                        color: 'var(--danger)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Archive exclusive
+                    </styled.button>
+                    <styled.button
+                      type="button"
+                      onClick={() => setPendingDelete(null)}
+                      style={smallBtnStyle}
+                    >
+                      Cancel
+                    </styled.button>
+                  </div>
+                </div>
+              )}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {visibleEntities.map((entity) => {
@@ -826,10 +1043,10 @@ export const ManagePopover = ({
                         key={key}
                         style={{
                           display: 'flex',
-                          flexWrap: 'wrap',
                           alignItems: 'center',
                           gap: 6,
-                          padding: 8,
+                          minHeight: 44,
+                          padding: '6px 10px',
                           borderRadius: 8,
                           background: 'var(--bg)',
                           border: '1px solid var(--border-strong)',
@@ -841,75 +1058,72 @@ export const ManagePopover = ({
                           onChange={(e) => setEditName(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') saveEdit(entity)
-                            else if (e.key === 'Escape') setEditingKey(null)
+                            else if (e.key === 'Escape') {
+                              e.stopPropagation()
+                              setEditingKey(null)
+                            }
                           }}
                           style={{
+                            ...rowControlStyle,
                             flex: 1,
-                            minWidth: 140,
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            border: '1px solid var(--border)',
-                            background: 'var(--surface)',
-                            color: 'var(--fg)',
+                            minWidth: 100,
                             fontSize: 13,
-                            outline: 'none',
                           }}
                         />
                         {entity.type === 'person' && (
                           <input
                             value={editRole}
                             onChange={(e) => setEditRole(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') saveEdit(entity)
+                            }}
                             placeholder="Role"
                             style={{
-                              width: 140,
-                              padding: '5px 8px',
-                              borderRadius: 6,
-                              border: '1px solid var(--border)',
-                              background: 'var(--surface)',
-                              color: 'var(--fg)',
-                              fontSize: 12,
-                              outline: 'none',
+                              ...rowControlStyle,
+                              width: 130,
                             }}
                           />
                         )}
+                        {entity.type !== 'person' && (
+                          <input
+                            value={editDescription}
+                            onChange={(e) => setEditDescription(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') saveEdit(entity)
+                            }}
+                            placeholder="Description"
+                            style={{
+                              ...rowControlStyle,
+                              flex: 1,
+                              minWidth: 110,
+                            }}
+                          />
+                        )}
+                        {(entity.type === 'project' ||
+                          entity.type === 'topic') && (
+                          <select
+                            value={editScope}
+                            onChange={(e) =>
+                              setEditScope(e.target.value as ProjectScope)
+                            }
+                            style={rowControlStyle}
+                          >
+                            <option value="work">work</option>
+                            <option value="personal">personal</option>
+                          </select>
+                        )}
                         {entity.type === 'project' && (
-                          <>
-                            <select
-                              value={editScope}
-                              onChange={(e) =>
-                                setEditScope(e.target.value as ProjectScope)
-                              }
-                              style={{
-                                padding: '5px 6px',
-                                borderRadius: 6,
-                                border: '1px solid var(--border)',
-                                background: 'var(--surface)',
-                                color: 'var(--fg)',
-                                fontSize: 12,
-                              }}
-                            >
-                              <option value="work">work</option>
-                              <option value="personal">personal</option>
-                            </select>
-                            <select
-                              value={editStatus}
-                              onChange={(e) =>
-                                setEditStatus(e.target.value as ProjectStatus)
-                              }
-                              style={{
-                                padding: '5px 6px',
-                                borderRadius: 6,
-                                border: '1px solid var(--border)',
-                                background: 'var(--surface)',
-                                color: 'var(--fg)',
-                                fontSize: 12,
-                              }}
-                            >
-                              <option value="active">active</option>
-                              <option value="paused">paused</option>
-                              <option value="done">done</option>
-                            </select>
-                          </>
+                          <select
+                            value={editStatus}
+                            onChange={(e) =>
+                              setEditStatus(e.target.value as ProjectStatus)
+                            }
+                            style={rowControlStyle}
+                          >
+                            <option value="active">active</option>
+                            <option value="paused">paused</option>
+                            <option value="done">done</option>
+                          </select>
                         )}
                         <styled.button
                           type="button"
@@ -919,6 +1133,7 @@ export const ManagePopover = ({
                             background: 'var(--accent)',
                             border: 'none',
                             color: 'var(--accent-fg)',
+                            fontWeight: 600,
                           }}
                         >
                           Save
@@ -942,7 +1157,8 @@ export const ManagePopover = ({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 10,
-                        padding: '7px 10px',
+                        minHeight: 44,
+                        padding: '6px 10px',
                         borderRadius: 8,
                         background: 'var(--bg)',
                         border: '1px solid var(--border)',
@@ -1013,6 +1229,21 @@ export const ManagePopover = ({
                             {entity.status ?? 'active'}
                           </span>
                         )}
+                        {entity.type === 'topic' &&
+                          entity.scope === 'personal' && (
+                            <span
+                              style={{ fontSize: 11, color: 'var(--fg-dim)' }}
+                            >
+                              personal
+                            </span>
+                          )}
+                        {entity.archivedAt ? (
+                          <span
+                            style={{ fontSize: 11, color: 'var(--fg-dim)' }}
+                          >
+                            archived
+                          </span>
+                        ) : null}
                         <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>
                           ({entity.count})
                         </span>
@@ -1027,7 +1258,25 @@ export const ManagePopover = ({
                         </styled.button>
                         <styled.button
                           type="button"
-                          onClick={() => onDeleteEntity(entity.type, entity.id)}
+                          onClick={() =>
+                            onUpsertEntity({
+                              type: entity.type,
+                              id: entity.id,
+                              name: entity.name,
+                              archived: !entity.archivedAt,
+                            })
+                          }
+                          style={smallBtnStyle}
+                        >
+                          {entity.archivedAt ? 'Restore' : 'Archive'}
+                        </styled.button>
+                        <styled.button
+                          type="button"
+                          onClick={() => {
+                            if (entity.count > 0) setPendingDelete(entity)
+                            else
+                              onDeleteEntity(entity.type, entity.id, 'detach')
+                          }}
                           style={{
                             ...smallBtnStyle,
                             color: 'var(--danger)',

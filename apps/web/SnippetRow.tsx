@@ -5,6 +5,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { Check } from 'lucide-react'
 import { styled } from '@based'
 import {
   getSnippetTags,
@@ -17,6 +18,7 @@ import { parseInlineMarkdown } from '../../packages/core/markdown.js'
 import { ChipButton, chipTone } from './Chip.js'
 import { ChipPopover } from './ChipPopover.js'
 import { KindPopover } from './KindPopover.js'
+import type { MruTagMap } from './mru-store.js'
 
 const formatShortDate = (ts: number | null | undefined): string => {
   if (!ts) return ''
@@ -175,11 +177,13 @@ export type ActivePopover =
 export type SnippetRowProps = {
   snippet: SnippetView
   focused: boolean
+  leaving?: boolean
   scrollMarginTop: number
   findQuery: string
   semanticScore?: number
   hiddenClusterEntity?: { type: EntityType; id: number }
   allEntities: EntitySummary[]
+  mruTags: MruTagMap
   activePopover: ActivePopover
   onFocus: () => void
   onPointerMove: (x: number, y: number) => void
@@ -203,11 +207,13 @@ export type SnippetRowProps = {
 export const SnippetRow = ({
   snippet,
   focused,
+  leaving = false,
   scrollMarginTop,
   findQuery,
   semanticScore,
   hiddenClusterEntity,
   allEntities,
+  mruTags,
   activePopover,
   onFocus,
   onPointerMove,
@@ -287,6 +293,7 @@ export const SnippetRow = ({
   return (
     <div
       data-snippet-id={snippet.id}
+      data-leaving={leaving ? 'true' : undefined}
       onClick={onFocus}
       onMouseMove={(e) => onPointerMove(e.clientX, e.clientY)}
       style={{
@@ -301,6 +308,9 @@ export const SnippetRow = ({
         scrollMarginTop,
         scrollMarginBottom: 64,
         background: focused ? 'var(--surface-hover)' : 'transparent',
+        boxShadow: leaving ? 'inset 2px 0 0 var(--border-strong)' : undefined,
+        opacity: leaving ? 0.56 : 1,
+        transition: 'opacity 140ms ease',
       }}
     >
       <div
@@ -315,11 +325,18 @@ export const SnippetRow = ({
         {isThread ? (
           <styled.button
             type="button"
-            title={isResolved ? 'Put thread back on radar' : 'Resolve thread'}
+            tabIndex={-1}
+            title={isResolved ? 'Reopen thread' : 'Resolve thread'}
             aria-label={isResolved ? 'Reopen thread' : 'Resolve thread'}
             onClick={(e) => {
               e.stopPropagation()
-              onToggleThread()
+              if (e.altKey) onOpenMetaPopover()
+              else onToggleThread()
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              onOpenMetaPopover()
             }}
             style={{
               width: 16,
@@ -347,8 +364,70 @@ export const SnippetRow = ({
               }}
             />
           </styled.button>
+        ) : snippet.kind === 'decision' ? (
+          <styled.button
+            type="button"
+            tabIndex={-1}
+            title="Decision · click to change kind"
+            aria-label="Decision"
+            data-kind-glyph="decision"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenMetaPopover()
+            }}
+            style={{
+              width: 16,
+              height: 21,
+              flexShrink: 0,
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--chip-decision-fg)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              padding: 0,
+              '&:hover': { opacity: 0.75 },
+            }}
+          >
+            <Check size={12} strokeWidth={2.4} />
+          </styled.button>
         ) : (
-          <div style={{ width: 16, flexShrink: 0 }} />
+          <styled.button
+            type="button"
+            tabIndex={-1}
+            title="Change kind (t)"
+            aria-label="Change kind"
+            data-kind-glyph="thought"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenMetaPopover()
+            }}
+            style={{
+              width: 16,
+              height: 21,
+              flexShrink: 0,
+              border: 'none',
+              background: 'transparent',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              padding: 0,
+              opacity: focused ? 0.45 : 0,
+              transition: 'opacity 120ms ease',
+              '&:hover': { opacity: 0.85 },
+            }}
+          >
+            <span
+              style={{
+                width: 3.5,
+                height: 3.5,
+                borderRadius: 999,
+                background: 'var(--fg-dim)',
+              }}
+            />
+          </styled.button>
         )}
 
         {editing ? (
@@ -430,7 +509,6 @@ export const SnippetRow = ({
 
       <div
         style={{
-          position: 'relative',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'flex-end',
@@ -454,42 +532,6 @@ export const SnippetRow = ({
           >
             {Math.round(semanticScore * 100)}% match
           </span>
-        )}
-
-        {snippet.kind === 'decision' && (
-          <ChipButton
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onOpenMetaPopover()
-            }}
-            style={{
-              background: 'var(--chip-decision-bg)',
-              color: 'var(--chip-decision-fg)',
-            }}
-          >
-            decision
-          </ChipButton>
-        )}
-
-        {isThread && (
-          <ChipButton
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onOpenMetaPopover()
-            }}
-            style={{
-              background: isResolved
-                ? 'var(--chip-inbox-bg)'
-                : 'var(--chip-thread-bg)',
-              color: isResolved
-                ? 'var(--chip-inbox-fg)'
-                : 'var(--chip-thread-fg)',
-            }}
-          >
-            {isResolved ? 'resolved' : 'thread'}
-          </ChipButton>
         )}
 
         {visibleTags.map((tag) => {
@@ -525,33 +567,36 @@ export const SnippetRow = ({
             {formatShortDate(snippet.createdAt)}
           </span>
         ) : null}
-
-        {chipPopoverOpen && (
-          <ChipPopover
-            sourceTag={activePopover.tag}
-            currentTags={allTags}
-            allEntities={allEntities}
-            onMove={onMoveTag}
-            onAdd={onAddTag}
-            onRemove={onRemoveTag}
-            onFilter={onFilterTag}
-            onClose={onClosePopover}
-          />
-        )}
-
-        {metaPopoverOpen && (
-          <KindPopover
-            kind={snippet.kind}
-            status={snippet.status}
-            archived={Boolean(snippet.archivedAt)}
-            onChangeKind={onChangeKind}
-            onToggleThread={onToggleThread}
-            onToggleArchive={onToggleArchive}
-            onDelete={onDelete}
-            onClose={onClosePopover}
-          />
-        )}
       </div>
+
+      {chipPopoverOpen && (
+        <ChipPopover
+          sourceTag={activePopover.tag}
+          snippetId={snippet.id}
+          snippetBody={snippet.body}
+          currentTags={allTags}
+          allEntities={allEntities}
+          mruTags={mruTags}
+          onMove={onMoveTag}
+          onAdd={onAddTag}
+          onRemove={onRemoveTag}
+          onFilter={onFilterTag}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {metaPopoverOpen && (
+        <KindPopover
+          kind={snippet.kind}
+          status={snippet.status}
+          archived={Boolean(snippet.archivedAt)}
+          onChangeKind={onChangeKind}
+          onToggleThread={onToggleThread}
+          onToggleArchive={onToggleArchive}
+          onDelete={onDelete}
+          onClose={onClosePopover}
+        />
+      )}
     </div>
   )
 }

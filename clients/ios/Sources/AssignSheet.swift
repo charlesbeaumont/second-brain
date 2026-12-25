@@ -4,12 +4,19 @@ struct AssignSheet: View {
   @Bindable var model: BrainModel
   let theme: BrainTheme
   let snippetId: String
+  var onClose: (() -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @State private var draftBody = ""
   @State private var loadedInitialBody = false
   @State private var query = ""
   @State private var createType: EntityType = .project
+  @State private var frozenEntityIds: [String] = []
+  @State private var suggestions: [LocalTagSuggestion] = []
+
+  private func closePanel() {
+    if let onClose { onClose() } else { dismiss() }
+  }
 
   private var snippet: BrainSnippet? {
     model.snippets.first { $0.uuid == snippetId }
@@ -67,6 +74,36 @@ struct AssignSheet: View {
             }
 
             Section("Labels") {
+              let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+              let visibleSuggestions = trimmedQuery.isEmpty
+                ? suggestions.filter { !snippet.tags.contains($0.entity.tagRef) }
+                : []
+              if !visibleSuggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                  HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                      .font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(theme.fgDim)
+                    ForEach(visibleSuggestions) { sug in
+                      let tone = theme.chipColors(for: sug.entity.type)
+                      Button {
+                        model.toggleTag(snippet, entity: sug.entity)
+                      } label: {
+                        Text("+ \(sug.entity.name)")
+                          .font(.system(size: 12, weight: .medium))
+                          .foregroundStyle(tone.fg)
+                          .padding(.horizontal, 9)
+                          .padding(.vertical, 4)
+                          .background(tone.bg, in: Capsule())
+                      }
+                      .buttonStyle(.plain)
+                    }
+                  }
+                  .padding(.vertical, 2)
+                }
+                .listRowBackground(theme.surface)
+              }
+
               ForEach(matchingEntities(for: snippet)) { entity in
                 let checked = snippet.tags.contains(entity.tagRef)
                 let tone = theme.chipColors(for: entity.type)
@@ -121,10 +158,21 @@ struct AssignSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItemGroup(placement: .cancellationAction) {
+            if onClose != nil {
+              Button {
+                saveAndFlush(snippet)
+                closePanel()
+              } label: {
+                Image(systemName: "chevron.left")
+                  .font(.system(size: 16, weight: .semibold))
+                  .foregroundStyle(theme.fgSecondary)
+              }
+              .accessibilityLabel("Back")
+            }
             if snippet.isArchived {
               Button(role: .destructive) {
                 model.deleteSnippet(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "trash")
                   .foregroundStyle(.red)
@@ -133,7 +181,7 @@ struct AssignSheet: View {
 
               Button {
                 model.toggleArchive(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "arrow.uturn.backward")
                   .foregroundStyle(theme.fgSecondary)
@@ -142,7 +190,7 @@ struct AssignSheet: View {
             } else {
               Button {
                 model.toggleArchive(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "archivebox")
                   .foregroundStyle(theme.fgSecondary)
@@ -153,7 +201,7 @@ struct AssignSheet: View {
           ToolbarItem(placement: .confirmationAction) {
             Button("Done") {
               saveAndFlush(snippet)
-              dismiss()
+              closePanel()
             }
             .fontWeight(.semibold)
           }
@@ -163,6 +211,26 @@ struct AssignSheet: View {
             draftBody = snippet.body
             loadedInitialBody = true
           }
+          if frozenEntityIds.isEmpty {
+            let attached = Set(snippet.tags.map(\.id))
+            let mru = model.mruTags
+            frozenEntityIds = model.entities
+              .filter { !$0.isArchived || attached.contains($0.id) }
+              .sorted { a, b in
+                let aAtt = attached.contains(a.id) ? 1 : 0
+                let bAtt = attached.contains(b.id) ? 1 : 0
+                if aAtt != bAtt { return aAtt > bAtt }
+                let aMru = mru[a.id] ?? 0
+                let bMru = mru[b.id] ?? 0
+                if aMru != bMru { return aMru > bMru }
+                if a.snippetCount != b.snippetCount { return a.snippetCount > b.snippetCount }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+              }
+              .map(\.id)
+          }
+        }
+        .task(id: snippet.uuid) {
+          suggestions = await model.suggestTags(for: snippet)
         }
         .onDisappear {
           if let current = self.snippet {
@@ -178,11 +246,18 @@ struct AssignSheet: View {
     if !q.isEmpty {
       return model.entities.filter { $0.name.lowercased().contains(q) || $0.slug.contains(q) }
     }
-    return model.entities.sorted { a, b in
-      let aOn = snippet.tags.contains(a.tagRef) ? 1 : 0
-      let bOn = snippet.tags.contains(b.tagRef) ? 1 : 0
-      if aOn != bOn { return aOn > bOn }
-      return a.snippetCount > b.snippetCount
+    let byId = Dictionary(uniqueKeysWithValues: model.entities.map { ($0.id, $0) })
+    var ordered: [BrainEntity] = []
+    var seen = Set<String>()
+    for id in frozenEntityIds {
+      if let entity = byId[id] {
+        ordered.append(entity)
+        seen.insert(id)
+      }
     }
+    for entity in model.entities where !entity.isArchived && !seen.contains(entity.id) {
+      ordered.append(entity)
+    }
+    return ordered
   }
 }

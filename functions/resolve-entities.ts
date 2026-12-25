@@ -13,6 +13,20 @@ export type DestinationInput = {
   name?: string
 }
 
+export const findEntityId = async (
+  based: BasedFunctionClient,
+  type: EntityType,
+  ref: EntityRefInput,
+): Promise<number | null> => {
+  if (typeof ref === 'number') return ref
+  if (typeof ref !== 'string' && ref.id !== undefined) return ref.id
+  const raw = typeof ref === 'string' ? ref : (ref.slug ?? ref.name ?? '')
+  const slug = slugify(raw.trim())
+  if (!slug) throw new Error(`${type} reference requires id, slug, or name`)
+  const existing = await based.db.query(type, { slug }).include('id').get()
+  return existing ? existing.id : null
+}
+
 export const resolveEntityId = async (
   based: BasedFunctionClient,
   type: EntityType,

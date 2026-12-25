@@ -4,7 +4,7 @@ export default ((based) =>
   based.query({
     people: based.db
       .query('person')
-      .include('name', 'slug', 'role', 'updatedAt', (s) =>
+      .include('name', 'slug', 'role', 'archivedAt', 'updatedAt', (s) =>
         s('snippets').count(),
       )
       .sort('name', 'asc')
@@ -17,6 +17,7 @@ export default ((based) =>
         'scope',
         'status',
         'description',
+        'archivedAt',
         'updatedAt',
         (s) => s('snippets').count(),
       )
@@ -24,8 +25,14 @@ export default ((based) =>
       .range(0, 500),
     topics: based.db
       .query('topic')
-      .include('name', 'slug', 'description', 'updatedAt', (s) =>
-        s('snippets').count(),
+      .include(
+        'name',
+        'slug',
+        'scope',
+        'description',
+        'archivedAt',
+        'updatedAt',
+        (s) => s('snippets').count(),
       )
       .sort('name', 'asc')
       .range(0, 500),

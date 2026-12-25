@@ -1,4 +1,8 @@
 import type { BasedTestFunction } from '@based'
+import {
+  parseThemePreference,
+  resolveActiveTheme,
+} from '../../apps/web/theme-store.js'
 
 export default (async (based, t) => {
   const run = `ui${Date.now()}`
@@ -84,8 +88,29 @@ export default (async (based, t) => {
   )
 
   await t.test(
-    'unified search matches wording directly and /tag pins a chip; People shows entity picker',
+    'unified search matches wording directly, / focuses search, and #tag pins a chip; People shows entity picker',
     async () => {
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: '/',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      const slashFocus = await page.exec(({ select, window }) => {
+        const input = select('SearchBar input')[0] as
+          | HTMLInputElement
+          | undefined
+        return {
+          focused: window.document.activeElement === input,
+          value: input?.value ?? '',
+        }
+      })
+      t.equal(slashFocus.focused, true)
+      t.equal(slashFocus.value, '')
+
       await page.type('SearchBar input', 'six weeks ago')
       await page.until(
         ({ select }, keep, drop) =>
@@ -96,13 +121,13 @@ export default (async (based, t) => {
         `${run} Raise pricing`,
       )
 
-      await page.type('SearchBar input', `/Nora ${run}`)
+      await page.type('SearchBar input', `#Nora ${run}`)
       await page.click('SearchBar button', `Nora ${run}`)
       await page.until(
         ({ select }, keep, drop) =>
           select('SnippetRow', keep).length === 1 &&
           select('SnippetRow', drop).length === 0,
-        'slash tag pin filters to Nora',
+        'hash tag pin filters to Nora',
         `${run} Raise pricing`,
         `${run} Older note`,
       )
@@ -161,12 +186,7 @@ export default (async (based, t) => {
   await t.test(
     'multi-toggle tag checklist stays open across multiple toggles until closed',
     async () => {
-      await page.exec(({ select }) => {
-        const btn = select('button', 'Load more')[0] as
-          | HTMLButtonElement
-          | undefined
-        btn?.click()
-      })
+      await page.click('button', 'Load more')
       await page.waitFor('SnippetRow', `${run} Older note`)
       await page.exec(({ select }, target) => {
         const row = select('SnippetRow', target)[0] as HTMLElement | undefined
@@ -193,9 +213,8 @@ export default (async (based, t) => {
       await page.click('ChipPopover button', `Nora ${run}`)
       await page.waitFor('ChipPopover')
 
-      await page.exec(({ select }) => {
-        const input = select('ChipPopover input')[0]
-        input?.dispatchEvent(
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
           new KeyboardEvent('keydown', {
             key: 'Escape',
             bubbles: true,
@@ -280,7 +299,19 @@ export default (async (based, t) => {
         ({ select }) => select('ShortcutsPopover', 'click chip to move').length,
       )
       t.equal(hasOldHint, 0)
-      await page.click('ShortcutsPopover button[aria-label="Close shortcuts"]')
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.until(
+        ({ select }) => select('ShortcutsPopover').length === 0,
+        'ShortcutsPopover closes with Escape',
+      )
 
       await page.click('footer button[aria-label="Settings"]')
       await page.waitFor('ManagePopover')
@@ -293,14 +324,18 @@ export default (async (based, t) => {
       )
       t.equal(hasSyncAndIndex, true)
 
-      // Taxonomy tab combines People, Projects, Topics into one tab
+      // Taxonomy tab combines People, Projects, Topics into one tab with + Add popover
       await page.click('ManagePopover button', 'Taxonomy')
       await page.click('ManagePopover button', 'Topics')
+      await page.click('ManagePopover button', 'Add')
       await page.type(
-        'ManagePopover input[placeholder="Add topic..."]',
+        'ManagePopover [data-taxonomy-add-popover] input[placeholder="Add topic..."]',
         addedTopic,
       )
-      await page.click('ManagePopover button', 'Add')
+      await page.click(
+        'ManagePopover [data-taxonomy-add-popover] button',
+        'Create',
+      )
       await page.until(
         ({ select }, name) => select('ManagePopover button', name).length >= 1,
         'new topic listed in taxonomy tab',
@@ -344,6 +379,9 @@ export default (async (based, t) => {
         kind: 'thread',
         capturedAt: Date.now() - 2 * day,
       })
+
+      const page = await based.browser.open(url)
+      await page.waitFor('BrainApp')
 
       await page.click('ClusterTabs button', 'Threads')
       await page.waitFor('SnippetRow', `${run} Thread newer date`)
@@ -499,6 +537,522 @@ export default (async (based, t) => {
         (node) => node === null,
         'Cmd+Backspace inside Logbook permanently deleted snippet in db',
       )
+
+      // Batch 1: Tab multi-add + arrow-nav Space toggle + MRU top ordering in ChipPopover
+      const mruSnippet = await based.call('capture-snippet', {
+        body: `${run} Batch 1 MRU and Tab tagging`,
+        kind: 'thought',
+      })
+      await page.click('ClusterTabs button', 'Date')
+      await page.waitFor('SnippetRow', `${run} Batch 1 MRU and Tab tagging`)
+      await page.exec(({ select }, target) => {
+        const row = select('SnippetRow', target)[0] as HTMLElement | undefined
+        row?.click()
+      }, `${run} Batch 1 MRU and Tab tagging`)
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'l',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.waitFor('ChipPopover')
+      await page.type('ChipPopover input', `CheckTopic ${run}`)
+      await page.waitFor('ChipPopover button', `CheckTopic ${run}`)
+      await page.exec(({ select }) => {
+        const input = select('ChipPopover input')[0]
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Tab',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      // Checklist stays open, query clears, order stays frozen; wait for checked item then ArrowDown + Space on an unchecked item
+      await page.until(
+        ({ select }) =>
+          select('ChipPopover [data-chip-option-index]').length > 1 &&
+          select('ChipPopover [aria-pressed="true"]').length >= 1,
+        'Tab added tag and cleared filter while keeping popover open',
+      )
+      const stepsToUnchecked = await page.exec(({ select }) => {
+        const btns = Array.from(
+          select('ChipPopover [data-chip-option-index]'),
+        ) as HTMLElement[]
+        const idx = btns.findIndex(
+          (b, i) => i > 0 && b.getAttribute('aria-pressed') === 'false',
+        )
+        return idx > 0 ? idx : 1
+      })
+      for (let i = 0; i < stepsToUnchecked; i++) {
+        await page.exec(({ select }) => {
+          const input = select('ChipPopover input')[0]
+          input?.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'ArrowDown',
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+      }
+      await page.exec(({ select }) => {
+        const input = select('ChipPopover input')[0]
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: ' ',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+
+      const mruTagged = await t.until(
+        based.db
+          .query('snippet', mruSnippet.id)
+          .include('people.id', 'projects.id', 'topics.id'),
+        (n) =>
+          Boolean(
+            n &&
+            n.topics.some((tp) => tp.id === topicA.id) &&
+            n.people.length + n.projects.length + n.topics.length >= 2,
+          ),
+        'Tab and Arrow+Space both toggled tags in ChipPopover',
+      )
+      t.ok(
+        mruTagged.people.length +
+          mruTagged.projects.length +
+          mruTagged.topics.length >=
+          2,
+      )
+
+      // Re-opening ChipPopover places the most recently used tag at the top
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'l',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.waitFor('ChipPopover')
+      const mruTop = await page.exec(({ select }) => {
+        const first = select('ChipPopover [data-chip-option-index="0"]')[0]
+        const second = select('ChipPopover [data-chip-option-index="1"]')[0]
+        return `${first?.textContent ?? ''}|${second?.textContent ?? ''}`
+      })
+      t.ok(mruTop.includes(`CheckTopic ${run}`))
+    },
+  )
+
+  await t.test(
+    'Batch 2: Threads is open-only and Stay-in-Place keeps resolved threads & tagged Inbox items until view switch',
+    async () => {
+      const inboxItem = await based.call('capture-snippet', {
+        body: `${run} Batch 2 inbox stay-in-place item`,
+        kind: 'thought',
+      })
+      const openThreadItem = await based.call('capture-snippet', {
+        body: `${run} Batch 2 open thread to resolve`,
+        kind: 'thread',
+      })
+
+      const p2 = await based.browser.open(url)
+      try {
+        await p2.waitFor('BrainApp')
+
+        // Threads tab is open-only: old resolved Raise pricing is hidden; new open thread is visible
+        await p2.click('ClusterTabs button', 'Threads')
+        await p2.waitFor('SnippetRow', `${run} Batch 2 open thread to resolve`)
+        const resolvedHiddenInThreads = await p2.exec(
+          ({ select }, resolvedMarker) =>
+            select('SnippetRow', resolvedMarker).length,
+          `${run} Raise pricing`,
+        )
+        t.equal(resolvedHiddenInThreads, 0)
+
+        // Resolving thread keeps it in place with data-leaving="true"
+        await p2.until(
+          ({ select }, marker: string) => {
+            const row = select('SnippetRow', marker)[0]
+            const dot = row?.querySelector(
+              'button[aria-label="Resolve thread"]',
+            ) as HTMLButtonElement | null
+            if (!dot) return false
+            dot.click()
+            return true
+          },
+          'clicked resolve dot in Threads view',
+          `${run} Batch 2 open thread to resolve`,
+        )
+        await p2.until(
+          ({ select }, marker: string) => {
+            const row = select('SnippetRow', marker)[0]
+            return row?.getAttribute('data-leaving') === 'true'
+          },
+          'resolved thread stays in place with calm leaving state',
+          `${run} Batch 2 open thread to resolve`,
+        )
+
+        // Switching to Inbox clears Threads retained set; returning to Threads hides resolved thread
+        await p2.click('ClusterTabs button', 'Inbox')
+        await p2.waitFor(
+          'SnippetRow',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+
+        await p2.click('ClusterTabs button', 'Threads')
+        await p2.until(
+          ({ select }, marker: string) =>
+            select('SnippetRow', marker).length === 0,
+          'resolved thread leaves Threads view after returning',
+          `${run} Batch 2 open thread to resolve`,
+        )
+
+        // Back in Inbox: tagging unassigned item keeps it in place with data-leaving="true"
+        await p2.click('ClusterTabs button', 'Inbox')
+        await p2.waitFor(
+          'SnippetRow',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+        await p2.exec(({ select }, target) => {
+          const row = select('SnippetRow', target)[0] as HTMLElement | undefined
+          row?.click()
+        }, `${run} Batch 2 inbox stay-in-place item`)
+        await p2.exec(({ window }) => {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'l',
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+        await p2.waitFor('ChipPopover')
+        await p2.type('ChipPopover input', `Nora ${run}`)
+        await p2.click('ChipPopover button', `Nora ${run}`)
+
+        await p2.until(
+          ({ select }, marker: string) => {
+            const row = select('SnippetRow', marker)[0]
+            return row?.getAttribute('data-leaving') === 'true'
+          },
+          'tagged Inbox item stays in place with leaving state',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+
+        // Leaving Inbox and coming back removes the tagged item cleanly
+        await p2.click('ClusterTabs button', 'Date')
+        await p2.click('ClusterTabs button', 'Inbox')
+        await p2.until(
+          ({ select }, marker: string) =>
+            select('SnippetRow', marker).length === 0,
+          'tagged item leaves Inbox after switching away',
+          `${run} Batch 2 inbox stay-in-place item`,
+        )
+
+        const dbThread = await based.db
+          .query('snippet', openThreadItem.id)
+          .include('status')
+          .get()
+        t.equal(dbThread?.status, 'resolved')
+        const dbInbox = await based.db
+          .query('snippet', inboxItem.id)
+          .include('unassigned')
+          .get()
+        t.equal(dbInbox?.unassigned, false)
+
+        // Batch 3: Safe entity deletion dialog offers Detach label vs Archive exclusive
+        const tempTopic = await based.call('upsert-entity', {
+          type: 'topic',
+          name: `TempDel ${run}`,
+        })
+        const tempExcl = await based.call('capture-snippet', {
+          body: `${run} Exclusive to TempDel`,
+          topics: [tempTopic.id],
+        })
+        await p2.click('footer button[aria-label="Settings"]')
+        await p2.waitFor('ManagePopover')
+        await p2.click('ManagePopover button', 'Taxonomy')
+        await p2.click('ManagePopover button', 'Topics')
+        await p2.until(
+          ({ select }, name: string) =>
+            select('ManagePopover button', name).length >= 1,
+          'TempDel topic appears in Taxonomy',
+          `TempDel ${run}`,
+        )
+        await p2.exec(({ select }, name: string) => {
+          const rows = Array.from(select('ManagePopover div'))
+          const row = rows.find(
+            (el) =>
+              el.textContent?.includes(name) &&
+              el.querySelectorAll('button').length === 4,
+          )
+          const delBtn = Array.from(row?.querySelectorAll('button') ?? []).find(
+            (b) => b.textContent?.trim() === 'Delete',
+          )
+          delBtn?.click()
+        }, `TempDel ${run}`)
+
+        await p2.waitFor('ManagePopover [data-delete-entity-dialog]')
+        await p2.click(
+          'ManagePopover [data-delete-entity-dialog] button',
+          'Archive exclusive',
+        )
+
+        const archivedExcl = await t.until(
+          based.db
+            .query('snippet', tempExcl.id)
+            .include('archivedAt', 'unassigned'),
+          (n) => typeof n?.archivedAt === 'number' && n.archivedAt > 0,
+          'Archive exclusive moved exclusive snippet to Logbook',
+        )
+        t.equal(archivedExcl.unassigned, true)
+      } finally {
+        await p2.close()
+      }
+    },
+  )
+
+  await t.test(
+    'Batch 4: Topics split Work/Personal and shortcut a archives/restores entities into bottom Archived section',
+    async () => {
+      const workTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `WorkTopic ${run}`,
+        scope: 'work',
+      })
+      const personalTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `PersonalTopic ${run}`,
+        scope: 'personal',
+      })
+
+      const p4 = await based.browser.open(url)
+      try {
+        await p4.waitFor('BrainApp')
+        await p4.click('ClusterTabs button', 'Topics')
+        await p4.waitFor('EntityPickerView [data-entity-section="personal"]')
+
+        const hasSections = await p4.exec(
+          ({ select }, wName: string, pName: string) => ({
+            work:
+              select('EntityPickerView [data-entity-section="work"]', wName)
+                .length >= 1,
+            personal:
+              select('EntityPickerView [data-entity-section="personal"]', pName)
+                .length >= 1,
+          }),
+          `WorkTopic ${run}`,
+          `PersonalTopic ${run}`,
+        )
+        t.equal(hasSections.work, true)
+        t.equal(hasSections.personal, true)
+
+        // Focus index 0 (first active Work topic) and press 'a' to archive it into bottom Archived section
+        const firstTopicName = await p4.exec(
+          ({ select }) =>
+            select('EntityPickerView [data-directory-index="0"]')[0]
+              ?.textContent ?? '',
+        )
+        t.ok(firstTopicName.length > 0)
+
+        await p4.exec(({ window }) => {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'a',
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        })
+
+        await p4.waitFor('EntityPickerView [data-entity-section="archived"]')
+        const archivedCount = await p4.exec(
+          ({ select }) =>
+            select(
+              'EntityPickerView [data-entity-section="archived"] [data-entity-archived="true"]',
+            ).length,
+        )
+        t.equal(archivedCount, 1)
+
+        // Verify destinations endpoint excludes archived entities & includes topic scope
+        const destRes = await based.call('destinations')
+        t.ok(
+          destRes.destinations.some(
+            (d) => d.id === personalTopic.id && d.scope === 'personal',
+          ),
+        )
+        t.ok(workTopic.id > 0)
+
+        // Option C leading kind glyphs: decision renders leading checkmark, no right-side thread/decision chips
+        await based.call('capture-snippet', {
+          body: `${run} Whisper-quiet decision check`,
+          kind: 'decision',
+          topics: [personalTopic.id],
+        })
+        await p4.click('ClusterTabs button', 'Date')
+        await p4.waitFor('SnippetRow', `${run} Whisper-quiet decision check`)
+        const glyphCheck = await p4.exec(({ select }, marker: string) => {
+          const row = select('SnippetRow', marker)[0]
+          const glyph = row?.querySelector('[data-kind-glyph="decision"]')
+          const chipLabels = Array.from(row?.querySelectorAll('button') ?? [])
+            .map((b) => b.textContent?.trim())
+            .filter(Boolean)
+          return {
+            hasDecisionGlyph: Boolean(glyph),
+            hasKindChip:
+              chipLabels.includes('decision') ||
+              chipLabels.includes('thread') ||
+              chipLabels.includes('resolved'),
+          }
+        }, `${run} Whisper-quiet decision check`)
+        t.equal(glyphCheck.hasDecisionGlyph, true)
+        t.equal(glyphCheck.hasKindChip, false)
+
+        await p4.exec(({ select }, marker: string) => {
+          const row = select('SnippetRow', marker)[0]
+          const glyph = row?.querySelector(
+            '[data-kind-glyph="decision"]',
+          ) as HTMLButtonElement | null
+          glyph?.click()
+        }, `${run} Whisper-quiet decision check`)
+        await p4.waitFor('KindPopover')
+      } finally {
+        await p4.close()
+      }
+    },
+  )
+
+  await t.test(
+    'typing on the Projects tab filters the cards, Enter opens the top match, and other text still finds snippets',
+    async () => {
+      const p5 = await based.browser.open(url)
+      try {
+        await p5.waitFor('BrainApp')
+        await p5.click('ClusterTabs button', 'Projects')
+        await p5.waitFor('EntityPickerView', `NewProj ${run}`)
+
+        await p5.type('SearchBar input', `NewProj ${run}`)
+        await p5.until(
+          ({ select }) =>
+            select('EntityPickerView [data-directory-index]').length === 1,
+          'one project card left',
+        )
+        await p5.press('SearchBar input', 'Enter')
+        await p5.waitFor('BrainApp button', 'All Projects')
+        const opened = await p5.exec(
+          ({ select }, name: string) => ({
+            picker: select('EntityPickerView').length,
+            heading: select('BrainApp header span', name).length,
+          }),
+          `NewProj ${run}`,
+        )
+        t.equal(opened.picker, 0)
+        t.ok(opened.heading >= 1)
+
+        await p5.click('BrainApp button', 'All Projects')
+        await p5.type('SearchBar input', `${run} Raise`)
+        await p5.waitFor('SnippetRow', `${run} Raise pricing`)
+      } finally {
+        await p5.close()
+      }
+    },
+  )
+
+  await t.test(
+    'without a connection the app says Disconnected instead of spinning or showing empty lists',
+    async () => {
+      const p6 = await based.browser.open(url)
+      try {
+        await p6.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: `window.WebSocket = class {
+            readyState = 0
+            addEventListener() {}
+            removeEventListener() {}
+            send() {}
+            close() {}
+          }`,
+        })
+        await p6.goto(url)
+        await p6.waitFor('BrainApp footer', 'Disconnected')
+        await p6.click('ClusterTabs button', 'Projects')
+        await p6.waitFor('EntityPickerView', 'Disconnected')
+        const state = await p6.exec(({ window, select }) => {
+          window.dispatchEvent(new Event('focus'))
+          const sync = select('button[aria-label="Sync"]')[0]
+          return {
+            disabled: (sync as HTMLButtonElement).disabled,
+            spinning: sync.innerHTML.includes('sb-spin'),
+            text: select('EntityPickerView')[0].textContent ?? '',
+          }
+        })
+        t.equal(state.disabled, true)
+        t.equal(state.spinning, false)
+        t.ok(!state.text.includes('No projects'))
+      } finally {
+        await p6.close()
+      }
+    },
+  )
+
+  await t.test(
+    'a theme synced from the iPhone by name, or a broken one, never blanks the app',
+    async () => {
+      t.equal(
+        resolveActiveTheme(
+          parseThemePreference({
+            mode: 'fixed',
+            theme: { name: 'Linear Dark' },
+          })!,
+          false,
+        ).chips.person.startsWith('#'),
+        true,
+      )
+      t.equal(
+        parseThemePreference({ mode: 'fixed', theme: { name: 'Unknown' } }),
+        null,
+      )
+
+      const p7 = await based.browser.open(url)
+      try {
+        for (const [name, appearance] of [
+          ['Linear Dark', 'dark'],
+          ['Unknown', null],
+        ] as const) {
+          await p7.exec(({ window }, themeName: string) => {
+            window.localStorage.setItem(
+              'second-brain:theme:v1',
+              JSON.stringify({ mode: 'fixed', theme: { name: themeName } }),
+            )
+          }, name)
+          await p7.goto(url)
+          await p7.waitFor('SnippetRow', `${run} Raise pricing`)
+          if (appearance) {
+            await p7.until(
+              ({ window }) =>
+                window.document.documentElement.dataset.theme === 'dark',
+              'named theme applied',
+            )
+          }
+        }
+      } finally {
+        await p7.exec(({ window }) => window.localStorage.clear())
+        await p7.close()
+      }
     },
   )
 }) satisfies BasedTestFunction

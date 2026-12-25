@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
@@ -40,10 +41,11 @@ import {
 const UI_RESOURCE_URI = 'ui://second-brain/app.html'
 
 const SERVER_INSTRUCTIONS = [
-  "Second Brain holds Charles's personal verbatim thoughts, decisions, and active radar threads (not tasks — tasks live in Things) across People, Projects, and Topics.",
-  'PROACTIVE CONTEXT: Whenever a conversation mentions a person, project, or topic Charles works on, proactively call get_context or search_brain (read-only) to pull his active threads, decisions, and notes into context.',
-  'WIDGET OUTPUT RULE: search_brain, get_context, list_entities, capture_snippets, upsert_entities, and update_snippet render an interactive inline Second Brain widget showing all matching snippets, tags, and statuses directly to the user. NEVER repeat, copy, or re-list those snippets in your text reply when the widget is shown — give a brief 1–2 sentence takeaway or answer the question directly.',
-  'CURATION RULES: Never write silently in the background. Only call capture_snippets, upsert_entities, update_snippet, or delete_snippet when Charles explicitly asks. Always preserve verbatim Dutch or English wording — never rephrase, summarize, or translate captures.',
+  "Second Brain holds the user's verbatim thoughts, decisions, and radar threads across People, Projects, and Topics. Tasks belong in a task manager, not here.",
+  'CONTEXT: Call get_context or search_brain when the user asks about, or prepares for, a person, project, or topic. A name appearing in unrelated work, such as code, is no reason to pull context.',
+  "OUTPUT: In hosts that render the inline widget, the user already sees every snippet, so answer in one or two sentences without re-listing them. In hosts without widgets, such as Claude Code, pass format: 'text'.",
+  'WRITES: Only call capture_snippets, upsert_entities, update_snippet, update_snippets, or delete_snippet when the user explicitly asks. Keep their wording verbatim, in whatever language they used; never rephrase, summarise, or translate a capture.',
+  'UNKNOWN NAMES: capture_snippets and update_snippets never create a person, project, or topic on their own. An unknown name comes back as unresolved with the closest matches, and the snippet stays in the Inbox. Ask the user where it belongs, or let them pick in the widget. Pass createMissing: true only when they ask to create the entity.',
 ].join('\n\n')
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -104,6 +106,41 @@ const runSemantic = async (
   }
 }
 
+type OutputFormat = 'widget' | 'text'
+
+const formatInput = z
+  .enum(['widget', 'text'])
+  .optional()
+  .describe(
+    "'text' returns plain text only, for hosts that cannot render the Second Brain widget. Defaults to 'widget'.",
+  )
+
+const WIDGET_NOTE =
+  '[Note for assistant: the user sees these results in the inline Second Brain widget. Do not repeat or re-list them; answer or confirm briefly.]'
+
+const respond = (
+  text: string,
+  structured: AppViewPayload,
+  format: OutputFormat | undefined,
+) =>
+  format === 'text'
+    ? { content: [{ type: 'text' as const, text }] }
+    : {
+        content: [{ type: 'text' as const, text: `${WIDGET_NOTE}\n\n${text}` }],
+        structuredContent: structured,
+      }
+
+const defaultRequestId = (body: string, capturedAt?: string | number): string =>
+  `mcp:${createHash('sha256')
+    .update(`${body}\n${capturedAt ?? new Date().toISOString().slice(0, 10)}`)
+    .digest('hex')
+    .slice(0, 40)}`
+
+const entityRefInput = z.object({
+  type: z.enum(['person', 'project', 'topic']),
+  name: z.string().min(1),
+})
+
 const createSecondBrainMcpServer = (): McpServer => {
   const server = new McpServer(
     { name: 'second-brain', version: '0.1.0' },
@@ -152,7 +189,7 @@ const createSecondBrainMcpServer = (): McpServer => {
           .string()
           .optional()
           .describe(
-            'Keyword or natural-language concept to search (Dutch or English).',
+            'Keyword or natural-language concept to search, in any language.',
           ),
         person: z
           .string()
@@ -175,7 +212,16 @@ const createSecondBrainMcpServer = (): McpServer => {
           .describe(
             'Include Based cosine-similarity vector matches (default true when query >= 3 chars).',
           ),
+        since: z
+          .string()
+          .optional()
+          .describe('Only snippets captured on or after this ISO date.'),
+        includeArchived: z
+          .boolean()
+          .optional()
+          .describe('Also include archived (Logbook) snippets. Default false.'),
         limit: z.number().int().min(1).max(100).optional(),
+        format: formatInput,
       }),
       annotations: { readOnlyHint: true, idempotentHint: true },
       _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
@@ -237,16 +283,36 @@ const createSecondBrainMcpServer = (): McpServer => {
       const query = args.query?.trim() ?? ''
       const limit = args.limit ?? 30
 
+      const filterState = {
+        searchQuery: query,
+        pinnedTags,
+        selectedEntity: null,
+      }
       let exact = filterSnippets(snapshot.snippets, {
+        ...filterState,
         clusterMode: args.unassigned
           ? 'inbox'
           : args.kind === 'thread'
             ? 'thread'
             : 'date',
-        searchQuery: query,
-        pinnedTags,
-        selectedEntity: null,
       })
+      if (args.includeArchived) {
+        exact = [
+          ...exact,
+          ...filterSnippets(snapshot.snippets, {
+            ...filterState,
+            clusterMode: 'logbook',
+          }),
+        ]
+      }
+      const sinceMs = args.since ? Date.parse(args.since) : undefined
+      if (sinceMs !== undefined && !Number.isFinite(sinceMs)) {
+        throw new Error(`Invalid since date: ${args.since}`)
+      }
+      const inWindow = (s: SnippetView) =>
+        (sinceMs === undefined || (s.createdAt ?? 0) >= sinceMs) &&
+        (args.includeArchived === true || !s.archivedAt)
+      exact = exact.filter(inWindow)
 
       if (args.kind) exact = exact.filter((s) => s.kind === args.kind)
       if (args.status) exact = exact.filter((s) => s.status === args.status)
@@ -267,7 +333,7 @@ const createSecondBrainMcpServer = (): McpServer => {
         for (const hit of hits) {
           if (exactIds.has(hit.id)) continue
           const row = byId.get(hit.id)
-          if (!row) continue
+          if (!row || !inWindow(row)) continue
           if (args.kind && row.kind !== args.kind) continue
           if (args.status && row.status !== args.status) continue
           if (
@@ -309,15 +375,11 @@ const createSecondBrainMcpServer = (): McpServer => {
         semanticScores,
       }
 
-      return {
-        content: [
-          {
-            type: 'text',
-            text: formatSnippetsMarkdown(title, combined, semanticScores),
-          },
-        ],
-        structuredContent: structured,
-      }
+      return respond(
+        formatSnippetsMarkdown(title, combined, semanticScores),
+        structured,
+        args.format,
+      )
     },
   )
 
@@ -327,7 +389,7 @@ const createSecondBrainMcpServer = (): McpServer => {
     {
       title: 'Get Context for Person, Project, or Topic',
       description:
-        'Proactively pull all Second Brain context for a specific person, project, or topic (active radar threads pinned first, then decisions and recent thoughts, plus optional semantic matches). Use whenever a conversation mentions someone or something Charles works on.',
+        'Pull all Second Brain context for a specific person, project, or topic (active radar threads pinned first, then decisions and recent thoughts, plus optional semantic matches). Use when the user asks about, or prepares for, someone or something they work on.',
       inputSchema: z.object({
         entity: z
           .string()
@@ -341,6 +403,7 @@ const createSecondBrainMcpServer = (): McpServer => {
             'Also include semantically related snippets mentioning this topic (default false).',
           ),
         limit: z.number().int().min(1).max(100).optional(),
+        format: formatInput,
       }),
       annotations: { readOnlyHint: true, idempotentHint: true },
       _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
@@ -370,7 +433,7 @@ const createSecondBrainMcpServer = (): McpServer => {
 
       const limit = args.limit ?? 40
       const direct = sortClusterItems(
-        snapshot.snippets.filter((s) => hasTag(s, matched)),
+        snapshot.snippets.filter((s) => !s.archivedAt && hasTag(s, matched)),
         true,
       )
       const semanticScores: Record<number, number> = {}
@@ -383,7 +446,7 @@ const createSecondBrainMcpServer = (): McpServer => {
         for (const hit of hits) {
           if (directIds.has(hit.id)) continue
           const row = byId.get(hit.id)
-          if (!row) continue
+          if (!row || row.archivedAt) continue
           semanticScores[row.id] = hit.score
           extra.push(row)
         }
@@ -406,15 +469,11 @@ const createSecondBrainMcpServer = (): McpServer => {
         semanticScores,
       }
 
-      return {
-        content: [
-          {
-            type: 'text',
-            text: formatSnippetsMarkdown(title, combined, semanticScores),
-          },
-        ],
-        structuredContent: structured,
-      }
+      return respond(
+        formatSnippetsMarkdown(title, combined, semanticScores),
+        structured,
+        args.format,
+      )
     },
   )
 
@@ -427,6 +486,7 @@ const createSecondBrainMcpServer = (): McpServer => {
         'List all people, projects (with work/personal scope and status), and topics in Second Brain with live snippet counts. Useful before capturing or exploring.',
       inputSchema: z.object({
         type: z.enum(['person', 'project', 'topic']).optional(),
+        format: formatInput,
       }),
       annotations: { readOnlyHint: true, idempotentHint: true },
       _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
@@ -437,12 +497,7 @@ const createSecondBrainMcpServer = (): McpServer => {
         ? snapshot.entities.filter((e) => e.type === args.type)
         : snapshot.entities
 
-      const lines = [
-        '[Note for assistant: these entities are already displayed to the user in the inline Second Brain widget. Do NOT repeat or re-list them in your reply.]',
-        '',
-        `## Entities (${filtered.length})`,
-        '',
-      ]
+      const lines = [`## Entities (${filtered.length})`, '']
       for (const type of ['person', 'project', 'topic'] as const) {
         if (args.type && args.type !== type) continue
         const group = filtered.filter((e) => e.type === type)
@@ -469,10 +524,7 @@ const createSecondBrainMcpServer = (): McpServer => {
         entities: filtered,
       }
 
-      return {
-        content: [{ type: 'text', text: lines.join('\n') }],
-        structuredContent: structured,
-      }
+      return respond(lines.join('\n'), structured, args.format)
     },
   )
 
@@ -482,7 +534,7 @@ const createSecondBrainMcpServer = (): McpServer => {
     {
       title: 'Capture Snippets (Single or Bulk)',
       description:
-        'Capture one or many verbatim snippets into Second Brain with kind (thought/decision/thread) and multi-label assignments (people, projects, topics). Auto-creates missing entities by slug. ONLY call when Charles explicitly asks to save/capture; preserve exact verbatim Dutch or English wording.',
+        'Capture one or many verbatim snippets in one batch, with kind (thought/decision/thread) and people, projects, and topics. Unknown names are not created: they return as unresolved with the closest matches, and the snippet stays in the Inbox. Retries are safe because each item gets a stable requestId. ONLY call when the user explicitly asks to save or capture; keep their exact wording.',
       inputSchema: z.object({
         items: z
           .array(
@@ -490,7 +542,9 @@ const createSecondBrainMcpServer = (): McpServer => {
               body: z
                 .string()
                 .min(1)
-                .describe('Verbatim text in Dutch or English. Never rephrase.'),
+                .describe(
+                  "Verbatim text in the user's own words and language. Never rephrase.",
+                ),
               kind: z.enum(['thought', 'decision', 'thread']).optional(),
               people: z
                 .array(z.string())
@@ -506,8 +560,11 @@ const createSecondBrainMcpServer = (): McpServer => {
                 .describe('Topic names or slugs.'),
               requestId: z
                 .string()
+                .max(64)
                 .optional()
-                .describe('Optional idempotency key.'),
+                .describe(
+                  'Stable idempotency key, such as granola:<meetingId>:<n>. Defaults to a hash of body and capturedAt.',
+                ),
               capturedAt: z
                 .union([z.string(), z.number()])
                 .optional()
@@ -516,62 +573,113 @@ const createSecondBrainMcpServer = (): McpServer => {
           )
           .min(1)
           .max(100),
+        createMissing: z
+          .boolean()
+          .optional()
+          .describe(
+            'Create people, projects, or topics that do not exist yet. Only when the user asks for it.',
+          ),
+        format: formatInput,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
       _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
     },
     async (args) => {
-      const client = getBrainClient()
-      const createdIds: number[] = []
-      let duplicateCount = 0
-
-      for (const item of args.items) {
-        const res = await client.call('capture-snippet', {
-          body: item.body,
-          ...(item.kind ? { kind: item.kind } : {}),
-          ...(item.people?.length ? { people: item.people } : {}),
-          ...(item.projects?.length ? { projects: item.projects } : {}),
-          ...(item.topics?.length ? { topics: item.topics } : {}),
-          ...(item.requestId ? { requestId: item.requestId } : {}),
-          ...(item.capturedAt !== undefined
-            ? { capturedAt: item.capturedAt }
-            : {}),
-        })
-        createdIds.push(res.id)
-        if (res.duplicate) duplicateCount++
+      const { results } = (await getBrainClient().call('capture-snippets', {
+        createMissing: args.createMissing === true,
+        items: args.items.map((item) => ({
+          ...item,
+          requestId:
+            item.requestId ?? defaultRequestId(item.body, item.capturedAt),
+        })),
+      })) as {
+        results: Array<{
+          id: number
+          duplicate: boolean
+          unresolved: Array<{ type: EntityType; ref: string }>
+        }>
       }
 
-      const snapshot = await fetchBrainSnapshot({
-        expectSnippetIds: createdIds,
-      })
+      const ids = [...new Set(results.map((r) => r.id))]
+      const snapshot = await fetchBrainSnapshot({ expectSnippetIds: ids })
       const byId = new Map(snapshot.snippets.map((s) => [s.id, s]))
-      const captured: SnippetView[] = []
-      for (const id of createdIds) {
-        const row = byId.get(id)
-        if (row) captured.push(row)
+      const captured = ids
+        .map((id) => byId.get(id))
+        .filter((row): row is SnippetView => row !== undefined)
+      const newIds = new Set(
+        results.filter((r) => !r.duplicate).map((r) => r.id),
+      )
+      const duplicateIds = [
+        ...new Set(
+          results
+            .filter((r) => r.duplicate && !newIds.has(r.id))
+            .map((r) => r.id),
+        ),
+      ]
+
+      const unresolvedLines: string[] = []
+      const listedIds = new Set<number>()
+      for (const result of results) {
+        if (listedIds.has(result.id)) continue
+        listedIds.add(result.id)
+        for (const miss of result.unresolved) {
+          const closest = rankEntities(
+            snapshot.entities.filter((e) => e.type === miss.type),
+            miss.ref,
+          )
+            .slice(0, 3)
+            .map((e) => e.name)
+          unresolvedLines.push(
+            `- #${result.id}: unknown ${miss.type} "${miss.ref}"${closest.length > 0 ? `; closest: ${closest.join(', ')}` : ''}`,
+          )
+        }
       }
 
+      const plural = (n: number) => `${n} snippet${n === 1 ? '' : 's'}`
       const title =
-        captured.length === 1
-          ? 'Captured 1 snippet'
-          : `Captured ${captured.length} snippets`
+        newIds.size === 0
+          ? `Already captured ${plural(duplicateIds.length)}`
+          : `Captured ${plural(newIds.size)}`
+      const subtitleParts = [
+        ...(unresolvedLines.length > 0
+          ? [
+              `${unresolvedLines.length} label${unresolvedLines.length === 1 ? '' : 's'} to place`,
+            ]
+          : []),
+        ...(newIds.size > 0 && duplicateIds.length > 0
+          ? [`${duplicateIds.length} already existed`]
+          : []),
+      ]
       const subtitle =
-        duplicateCount > 0 ? `${duplicateCount} already existed` : 'Saved live'
+        subtitleParts.length > 0 ? subtitleParts.join(' · ') : 'Saved live'
+      const duplicateNote =
+        duplicateIds.length > 0
+          ? `Already existed, nothing new saved: ${duplicateIds.map((id) => `#${id}`).join(', ')}`
+          : undefined
 
       const structured: AppViewPayload = {
-        view: 'captured',
+        view: unresolvedLines.length > 0 ? 'assign' : 'captured',
         title,
         subtitle,
         snippets: captured,
         entities: snapshot.entities,
       }
 
-      return {
-        content: [
-          { type: 'text', text: formatSnippetsMarkdown(title, captured) },
-        ],
-        structuredContent: structured,
-      }
+      const text = [
+        formatSnippetsMarkdown(title, captured),
+        ...(duplicateNote ? ['', duplicateNote] : []),
+        ...(unresolvedLines.length > 0
+          ? [
+              '',
+              '## Labels not found (a snippet with no labels stays in the Inbox)',
+              ...unresolvedLines,
+              '',
+              'Ask the user where these belong, or let them pick in the widget. Do not create entities unless they ask.',
+            ]
+          : []),
+      ].join('\n')
+
+      return respond(text, structured, args.format)
     },
   )
 
@@ -581,7 +689,7 @@ const createSecondBrainMcpServer = (): McpServer => {
     {
       title: 'Create or Update People, Projects & Topics (Single or Bulk)',
       description:
-        'Create or update one or many people, projects (work/personal, active/paused/done), or topics in Second Brain. Call only when Charles explicitly asks to add or update entities.',
+        'Create or update one or many people, projects (work/personal, active/paused/done), or topics in Second Brain. Call only when the user explicitly asks to add or update entities.',
       inputSchema: z.object({
         entities: z
           .array(
@@ -756,11 +864,161 @@ const createSecondBrainMcpServer = (): McpServer => {
 
   registerAppTool(
     server,
+    'update_snippets',
+    {
+      title: 'Update Many Snippets',
+      description:
+        'Bulk update snippets: add or remove people, projects, and topics, change kind, resolve or reopen threads, archive or unarchive. Unknown names are rejected with the closest matches unless createMissing is set. Only on explicit request.',
+      inputSchema: z.object({
+        updates: z
+          .array(
+            z.object({
+              id: z.number().int().positive(),
+              kind: z.enum(['thought', 'decision', 'thread']).optional(),
+              status: z.enum(['open', 'resolved']).optional(),
+              archived: z.boolean().optional(),
+              add: z.array(entityRefInput).optional(),
+              remove: z.array(entityRefInput).optional(),
+            }),
+          )
+          .min(1)
+          .max(100),
+        createMissing: z
+          .boolean()
+          .optional()
+          .describe(
+            'Create people, projects, or topics that do not exist yet. Only when the user asks for it.',
+          ),
+        format: formatInput,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
+    },
+    async (args) => {
+      const before = await fetchBrainSnapshot()
+      const findKnown = (ref: { type: EntityType; name: string }) => {
+        const needle = ref.name.trim().toLowerCase()
+        return before.entities.find(
+          (e) =>
+            e.type === ref.type &&
+            (e.name.toLowerCase() === needle || e.slug === needle),
+        )
+      }
+
+      const rejected: string[] = []
+      const accepted = args.updates.filter((update) => {
+        if (args.createMissing) return true
+        const missing = (update.add ?? []).filter((ref) => !findKnown(ref))
+        for (const ref of missing) {
+          const closest = rankEntities(
+            before.entities.filter((e) => e.type === ref.type),
+            ref.name,
+          )
+            .slice(0, 3)
+            .map((e) => e.name)
+          rejected.push(
+            `- #${update.id}: unknown ${ref.type} "${ref.name}"${closest.length > 0 ? `; closest: ${closest.join(', ')}` : ''}`,
+          )
+        }
+        return missing.length === 0
+      })
+
+      const client = getBrainClient()
+      const addedTags = new Map<number, string[]>()
+      await Promise.all(
+        accepted.map(async (update) => {
+          if (
+            update.kind !== undefined ||
+            update.status !== undefined ||
+            update.archived !== undefined
+          ) {
+            await client.call('update-snippet', {
+              id: update.id,
+              ...(update.kind !== undefined ? { kind: update.kind } : {}),
+              ...(update.status !== undefined ? { status: update.status } : {}),
+              ...(update.archived !== undefined
+                ? { archived: update.archived }
+                : {}),
+            })
+          }
+          for (const ref of update.add ?? []) {
+            const entity = findKnown(ref)
+            await client.call('update-snippet', {
+              id: update.id,
+              add: entity ? { type: entity.type, id: entity.id } : ref,
+            })
+            if (entity) {
+              addedTags.set(update.id, [
+                ...(addedTags.get(update.id) ?? []),
+                `${entity.type}:${entity.id}`,
+              ])
+            }
+          }
+          for (const remove of update.remove ?? []) {
+            await client.call('update-snippet', { id: update.id, remove })
+          }
+        }),
+      )
+
+      const ids = new Set(accepted.map((u) => u.id))
+      const snapshot = await fetchBrainSnapshot({
+        expectSnippetMatch: (rows) =>
+          accepted.every((update) => {
+            const row = rows.find((r) => r.id === update.id)
+            if (!row) return false
+            if (update.kind !== undefined && row.kind !== update.kind)
+              return false
+            if (update.status !== undefined && row.status !== update.status)
+              return false
+            if (
+              update.archived !== undefined &&
+              Boolean(row.archivedAt) !== update.archived
+            )
+              return false
+            const tags = [
+              ...row.people.map((tag) => `person:${tag.id}`),
+              ...row.projects.map((tag) => `project:${tag.id}`),
+              ...row.topics.map((tag) => `topic:${tag.id}`),
+            ]
+            return (addedTags.get(update.id) ?? []).every((tag) =>
+              tags.includes(tag),
+            )
+          }),
+      })
+      const updated = snapshot.snippets.filter((s) => ids.has(s.id))
+      const title = `Updated ${updated.length} snippet${updated.length === 1 ? '' : 's'}`
+
+      const structured: AppViewPayload = {
+        view: 'updated',
+        title,
+        subtitle:
+          rejected.length > 0 ? `${rejected.length} skipped` : 'Saved live',
+        snippets: updated,
+        entities: snapshot.entities,
+      }
+
+      const text = [
+        formatSnippetsMarkdown(title, updated),
+        ...(rejected.length > 0
+          ? [
+              '',
+              '## Skipped (unknown names, nothing changed on these snippets)',
+              ...rejected,
+            ]
+          : []),
+      ].join('\n')
+
+      return respond(text, structured, args.format)
+    },
+  )
+
+  registerAppTool(
+    server,
     'delete_snippet',
     {
       title: 'Delete Snippet',
       description:
-        'Permanently delete a snippet by id. Only call when Charles explicitly asks.',
+        'Permanently delete a snippet by id. Only call when the user explicitly asks.',
       inputSchema: z.object({
         id: z.number().int().positive(),
       }),
@@ -769,9 +1027,16 @@ const createSecondBrainMcpServer = (): McpServer => {
     },
     async (args) => {
       await getBrainClient().call('delete-snippet', { id: args.id })
-      return {
-        content: [{ type: 'text', text: `Deleted snippet #${args.id}.` }],
-      }
+      const settled = await fetchBrainSnapshot({
+        expectSnippetMatch: (rows) => !rows.some((r) => r.id === args.id),
+      }).then(
+        () => true,
+        () => false,
+      )
+      const text = settled
+        ? `Deleted snippet #${args.id}.`
+        : `Deleted snippet #${args.id}. Search may still show it for a few seconds.`
+      return { content: [{ type: 'text', text }] }
     },
   )
 
