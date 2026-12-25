@@ -22,8 +22,10 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0014](./0014-cloudflare-worker-d1-oplog-sync.md)                   | Personal Cloudflare Worker + D1 monotonic op-log sync relay (`GET /ops?since=seq`, `POST /ops`, Bearer secret)       | Accepted               | 2026-12-10 | Architecture      |
 | [ADR-0015](./0015-minimal-ui-copy.md)                                   | Minimal UI copy — no explanatory prose, technical parentheticals, or internal sync telemetry in UI chrome            | Accepted               | 2026-12-11 | UI & UX           |
 | [ADR-0016](./0016-stay-in-place-transition-state.md)                    | Stay-in-Place transition state for view-changing actions, open-only Threads, and `/` search vs `#` tag filter        | Accepted               | 2026-04-19 | UI & UX           |
-| [ADR-0017](./0017-data-model-stability-and-compaction.md)               | Additive-only schema/wire migrations, `pref.set` settings sync, and watermark-safe D1 `POST /compact`                | Accepted               | 2026-04-19 | Architecture      |
+| [ADR-0017](./0017-data-model-stability-and-compaction.md)               | Additive-only schema/wire migrations, `pref.set` settings sync, and watermark-safe D1 `POST /compact`                | Superseded by ADR-0019 | 2026-04-19 | Architecture      |
 | [ADR-0018](./0018-batch-capture-mcp-and-agent-plugin.md)                | Batch capture over MCP, no silent entity creation, `update_snippets`, and the agent plugin in `plugin/`              | Accepted               | 2026-12-13 | MCP & Agents      |
+| [ADR-0019](./0019-keep-the-full-op-log.md)                              | Keep the full op log: no compaction, read-only cursor, crash-safe apply, byte-limited pushes                         | Accepted               | 2026-12-25 | Architecture      |
+| [ADR-0020](./0020-this-mac-only-and-daily-log-backups.md)               | Serve only this Mac, connect by page host, daily log backups, and startup retry                                      | Accepted               | 2026-12-25 | Runtime & Desktop |
 
 ## How we track ADRs
 

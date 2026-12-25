@@ -3,6 +3,7 @@ import Foundation
 struct CloudSyncOutcome: Sendable {
   let pulled: Int
   let pushed: Int
+  let tooLarge: Int
   let latestSeq: Int
 }
 
@@ -52,6 +53,7 @@ private struct HealthResponse: Decodable {
 final class SyncStore: @unchecked Sendable {
   private static let deviceIdKey = "second-brain.device-id"
   private static let pushBatchSize = 200
+  private static let pushBatchBytes = 200 * 1024
 
   let deviceId: String
 
@@ -203,9 +205,31 @@ final class SyncStore: @unchecked Sendable {
 
   // MARK: - Cloudflare D1 Sync
 
+  private func pushBatches(_ ops: [BrainOp], encryptionKey: String?) throws -> [[PushOpPayload]] {
+    let encKey = encryptionKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var batches: [[PushOpPayload]] = []
+    var current: [PushOpPayload] = []
+    var bytes = 0
+    for op in ops {
+      guard let raw = serializeOp(op) else { continue }
+      let payload = encKey.isEmpty ? raw : try OpCrypto.encrypt(raw, secret: encKey)
+      let item = PushOpPayload(id: op.id, dev: op.dev, ts: Int64(op.ts.rounded()), payload: payload)
+      let size = try JSONEncoder().encode(item).count + 1
+      if !current.isEmpty && (current.count >= Self.pushBatchSize || bytes + size > Self.pushBatchBytes) {
+        batches.append(current)
+        current = []
+        bytes = 0
+      }
+      current.append(item)
+      bytes += size
+    }
+    if !current.isEmpty { batches.append(current) }
+    return batches
+  }
+
   func syncWithCloud(fullPull: Bool = false) async throws -> CloudSyncOutcome {
     guard let config = storedConfig, !config.url.isEmpty, !config.token.isEmpty else {
-      return CloudSyncOutcome(pulled: 0, pushed: 0, latestSeq: 0)
+      return CloudSyncOutcome(pulled: 0, pushed: 0, tooLarge: 0, latestSeq: 0)
     }
 
     let baseUrl = normalizeUrl(config.url)
@@ -257,6 +281,11 @@ final class SyncStore: @unchecked Sendable {
         try appendLines(lines, shard: shard)
       }
 
+      // Only rows this device actually read may move the cursor: the server's
+      // latestSeq can already include ops another device pushed in between.
+      state.lastPulledSeq = max(state.lastPulledSeq, since)
+      state.pushedIds = Array(pushedSet)
+      saveState(state)
       latestSeq = max(latestSeq, page.latestSeq)
       hasMore = page.hasMore
     }
@@ -269,45 +298,47 @@ final class SyncStore: @unchecked Sendable {
       toPush.append(op)
     }
 
+    var tooLarge = 0
     if !toPush.isEmpty {
       guard let pushUrl = URL(string: "\(baseUrl)/ops") else { throw URLError(.badURL) }
-      var offset = 0
-      while offset < toPush.count {
-        let end = min(offset + Self.pushBatchSize, toPush.count)
-        let chunk = Array(toPush[offset..<end])
-        let encKey = config.encryptionKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let encodedOps: [PushOpPayload] = try chunk.compactMap { op in
-          guard let raw = serializeOp(op) else { return nil }
-          let payload = (encKey?.isEmpty == false) ? try OpCrypto.encrypt(raw, secret: encKey!) : raw
-          return PushOpPayload(id: op.id, dev: op.dev, ts: Int64(op.ts.rounded()), payload: payload)
-        }
 
+      func post(_ batch: [PushOpPayload]) async throws -> Int {
         var req = URLRequest(url: pushUrl)
         req.httpMethod = "POST"
         req.timeoutInterval = 15
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(PushBody(ops: encodedOps))
+        req.httpBody = try JSONEncoder().encode(PushBody(ops: batch))
 
         let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-          let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 400 || code == 413 { return code }
+        guard (200...299).contains(code) else {
           throw NSError(domain: "CloudSync", code: code, userInfo: [NSLocalizedDescriptionKey: "Sync push failed (HTTP \(code))"])
         }
         let pushResp = try JSONDecoder().decode(PushResponse.self, from: data)
-        for op in chunk { pushedSet.insert(op.id) }
-        pushed += chunk.count
+        for op in batch { pushedSet.insert(op.id) }
+        pushed += batch.count
         latestSeq = max(latestSeq, pushResp.latestSeq)
-        offset = end
+        state.pushedIds = Array(pushedSet)
+        saveState(state)
+        return code
+      }
+
+      for batch in try pushBatches(toPush, encryptionKey: config.encryptionKey) {
+        if (200...299).contains(try await post(batch)) { continue }
+        // One op the server refuses must not hold back the others
+        for single in batch {
+          if batch.count > 1, (200...299).contains(try await post([single])) { continue }
+          tooLarge += 1
+        }
       }
     }
 
-    state.lastPulledSeq = max(since, latestSeq)
-    state.pushedIds = Array(pushedSet)
     state.lastSyncedAt = Date().timeIntervalSince1970 * 1000
     saveState(state)
 
-    return CloudSyncOutcome(pulled: pulled, pushed: pushed, latestSeq: state.lastPulledSeq)
+    return CloudSyncOutcome(pulled: pulled, pushed: pushed, tooLarge: tooLarge, latestSeq: latestSeq)
   }
 }

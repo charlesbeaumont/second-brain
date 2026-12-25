@@ -106,7 +106,9 @@ if [ -d "$DATA_DIR/db/default" ]; then
   STAMP="$(date +%Y%m%d-%H%M%S)"
   ditto "$DATA_DIR/db" "$BACKUP_DIR/pre-upgrade-${STAMP}"
   echo "    Backup saved: $BACKUP_DIR/pre-upgrade-${STAMP}"
-  ls -1dt "$BACKUP_DIR"/pre-upgrade-* 2>/dev/null | tail -n +21 | xargs rm -rf 2>/dev/null || true
+  ls -1dt "$BACKUP_DIR"/pre-upgrade-* 2>/dev/null | tail -n +21 | while IFS= read -r OLD; do
+    rm -rf "$OLD"
+  done
 fi
 
 # Clear ephemeral dev web-bundle cache in work dir so the new bundle serves cleanly

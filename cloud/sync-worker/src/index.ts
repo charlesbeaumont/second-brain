@@ -25,12 +25,9 @@ type DeviceRow = {
   updated_at: number
 }
 
-const MAX_POST_BYTES = 256 * 1024
-const MAX_COMPACT_BYTES = 2 * 1024 * 1024
+const MAX_POST_BYTES = 1_500_000
 const MAX_BATCH_OPS = 500
-const MAX_COMPACT_OPS = 5000
-const MAX_PAYLOAD_CHARS = 64 * 1024
-const ACTIVE_DEVICE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
+const MAX_PAYLOAD_CHARS = 1_000_000
 
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), {
@@ -227,94 +224,6 @@ export default {
       for (const r of results) inserted += r.meta?.changes ?? 0
       const latestSeq = await getLatestSeq(env.DB)
       return json({ latestSeq, inserted })
-    }
-
-    if (request.method === 'POST' && url.pathname === '/compact') {
-      const contentLength = Number(request.headers.get('content-length') ?? '0')
-      if (Number.isFinite(contentLength) && contentLength > MAX_COMPACT_BYTES) {
-        return json({ error: 'Payload too large' }, 413)
-      }
-
-      const rawText = await request.text()
-      if (new TextEncoder().encode(rawText).byteLength > MAX_COMPACT_BYTES) {
-        return json({ error: 'Payload too large' }, 413)
-      }
-
-      let body: {
-        beforeSeq?: number
-        ops?: PushOpInput[]
-        force?: boolean
-      }
-      try {
-        body = JSON.parse(rawText) as {
-          beforeSeq?: number
-          ops?: PushOpInput[]
-          force?: boolean
-        }
-      } catch {
-        return json({ error: 'Invalid JSON body' }, 400)
-      }
-
-      const beforeSeq = Math.floor(Number(body.beforeSeq ?? 0))
-      if (!Number.isFinite(beforeSeq) || beforeSeq <= 0) {
-        return json({ error: 'Valid beforeSeq is required' }, 400)
-      }
-      const snapshot = Array.isArray(body.ops) ? body.ops : []
-      if (snapshot.length > MAX_COMPACT_OPS) {
-        return json({ error: `Max ${MAX_COMPACT_OPS} snapshot ops` }, 400)
-      }
-      for (const op of snapshot) {
-        if (!validateOpInput(op)) {
-          return json({ error: 'Invalid op entry' }, 400)
-        }
-      }
-
-      if (!body.force) {
-        const cutoff = Date.now() - ACTIVE_DEVICE_WINDOW_MS
-        const devRows = await env.DB.prepare(
-          'SELECT dev, last_seq, updated_at FROM devices WHERE updated_at >= ? AND last_seq < ?',
-        )
-          .bind(cutoff, beforeSeq)
-          .all<DeviceRow>()
-        const lagging = (devRows.results ?? []).map((r) => ({
-          dev: r.dev,
-          lastSeq: Number(r.last_seq),
-          updatedAt: Number(r.updated_at),
-        }))
-        if (lagging.length > 0) {
-          return json(
-            { error: 'Devices behind watermark', laggingDevices: lagging },
-            409,
-          )
-        }
-      }
-
-      const delStmt = env.DB.prepare('DELETE FROM ops WHERE seq <= ?').bind(
-        beforeSeq,
-      )
-      const insStmt = env.DB.prepare(
-        'INSERT OR IGNORE INTO ops (id, dev, ts, payload) VALUES (?, ?, ?, ?)',
-      )
-      const batch: D1PreparedStatement[] = [delStmt]
-      for (const op of snapshot) {
-        batch.push(insStmt.bind(op.id, op.dev, Math.round(op.ts), op.payload))
-      }
-
-      const results = await env.DB.batch(batch)
-      const removed = results[0]?.meta?.changes ?? 0
-      let inserted = 0
-      for (let i = 1; i < results.length; i++) {
-        inserted += results[i]?.meta?.changes ?? 0
-      }
-      const stats = await getOpStats(env.DB)
-      return json({
-        ok: true,
-        compactedBeforeSeq: beforeSeq,
-        removed,
-        inserted,
-        latestSeq: stats.latestSeq,
-        opCount: stats.opCount,
-      })
     }
 
     return json({ error: 'Not found' }, 404)

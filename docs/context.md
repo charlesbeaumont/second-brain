@@ -39,6 +39,7 @@ One warm local **Based** runtime is the single source of truth; three thin clien
 - **Performance target**: Superhuman-snappy — always `<300ms` (targeting `<16ms` optimistic UI updates, `<1ms` in-memory filtering/clustering, `<30ms` menu-bar window wake).
 - **Local auth**: None (`authorize` fail-closed allowlist for Second Brain functions locally).
 - **Backup / Sync**: Personal Cloudflare Worker + D1 SQLite monotonic op-log (`cloud/sync-worker/`, `ADR-0014`).
+- **Local backups**: `backups/daily-*` holds the op log per day (14 kept). To restore one, stop the helper, copy its `events/` over `sync/events/`, start the helper and run Full repair in Settings (`ADR-0020`).
 
 ---
 

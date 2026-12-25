@@ -1,14 +1,8 @@
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import type { BasedJobFunction } from '@based'
-import { getCloudConfig, syncWithCloud } from '../cloud-sync.js'
-import {
-  bootstrapOplogFromBased,
-  getDeviceId,
-  PUSH_DEBOUNCE_MS,
-  reconcileOplogIntoBased,
-  resolveSyncDir,
-} from '../oplog-io.js'
+import { getCloudConfig, syncAndApply } from '../cloud-sync.js'
+import { getDeviceId, PUSH_DEBOUNCE_MS, resolveSyncDir } from '../oplog-io.js'
 
 const syncJob: BasedJobFunction = (based) => {
   const syncDir = resolveSyncDir()
@@ -36,20 +30,8 @@ const syncJob: BasedJobFunction = (based) => {
     }
     syncing = true
     try {
-      await bootstrapOplogFromBased(based, syncDir)
       const config = await getCloudConfig(based, syncDir)
-      const cloud = config ? await syncWithCloud({ syncDir, config }) : null
-      if (!cloud || cloud.pulled > 0) {
-        await reconcileOplogIntoBased(based, syncDir, {
-          rebuild: false,
-          ...(cloud
-            ? {
-                onlyEntityKeys: new Set(cloud.touchedEntityKeys),
-                onlySnippetUuids: new Set(cloud.touchedSnippetUuids),
-              }
-            : {}),
-        })
-      }
+      await syncAndApply(based, { syncDir, config })
     } catch (err) {
       console.warn(
         'Cloudflare oplog sync failed:',
