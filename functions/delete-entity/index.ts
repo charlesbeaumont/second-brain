@@ -1,10 +1,14 @@
 import type { BasedFunction } from '@based'
 import { ENTITY_TYPES, type EntityType } from '../../packages/core/entities.js'
+import type { BrainOp } from '../../packages/core/oplog.js'
 import { appendLocalOps, makeOpBase, resolveSyncDir } from '../oplog-io.js'
+
+export type DeleteEntityMode = 'detach' | 'archive-exclusive'
 
 export type DeleteEntityPayload = {
   type: EntityType
   id: number
+  mode?: DeleteEntityMode
 }
 
 export default (async (based, payload) => {
@@ -14,6 +18,10 @@ export default (async (based, payload) => {
   if (!Number.isInteger(payload.id) || payload.id <= 0) {
     throw new Error(`Invalid entity id: ${payload.id}`)
   }
+  const mode: DeleteEntityMode = payload.mode ?? 'detach'
+  if (mode !== 'detach' && mode !== 'archive-exclusive') {
+    throw new Error(`Invalid delete mode: ${String(mode)}`)
+  }
 
   const entity = await based.db
     .query(payload.type, payload.id)
@@ -21,6 +29,8 @@ export default (async (based, payload) => {
       'id',
       'slug',
       'snippets.id',
+      'snippets.uuid',
+      'snippets.archivedAt',
       'snippets.people.id',
       'snippets.projects.id',
       'snippets.topics.id',
@@ -31,6 +41,10 @@ export default (async (based, payload) => {
 
   const linkedSnippets = entity.snippets ?? []
   based.db.delete(payload.type, payload.id)
+
+  const archiveTs = Date.now()
+  const archivedUuids: string[] = []
+  let archivedCount = 0
 
   for (const snippet of linkedSnippets) {
     const remaining =
@@ -48,20 +62,44 @@ export default (async (based, payload) => {
         : snippet.topics.length)
 
     if (remaining === 0) {
-      based.db.update('snippet', snippet.id, { unassigned: true })
+      if (mode === 'archive-exclusive' && !snippet.archivedAt) {
+        based.db.update('snippet', snippet.id, {
+          unassigned: true,
+          archivedAt: archiveTs,
+        })
+        archivedCount += 1
+        if (snippet.uuid) archivedUuids.push(snippet.uuid)
+      } else {
+        based.db.update('snippet', snippet.id, { unassigned: true })
+      }
     }
   }
 
   await based.db.drain()
   if (resolveSyncDir()) {
-    appendLocalOps([
+    const ops: BrainOp[] = [
       {
         ...makeOpBase(),
         op: 'entity.delete',
         entityType: payload.type,
         slug: entity.slug,
       },
-    ])
+    ]
+    for (const uuid of archivedUuids) {
+      ops.push({
+        ...makeOpBase(archiveTs),
+        op: 'snippet.archive',
+        uuid,
+        archivedAt: archiveTs,
+      })
+    }
+    appendLocalOps(ops)
   }
-  return { deleted: true, type: payload.type, id: payload.id }
+  return {
+    deleted: true,
+    type: payload.type,
+    id: payload.id,
+    mode,
+    archivedCount,
+  }
 }) satisfies BasedFunction<DeleteEntityPayload>

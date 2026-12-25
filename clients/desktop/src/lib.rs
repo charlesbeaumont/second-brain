@@ -1,3 +1,4 @@
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -20,8 +21,21 @@ fn sidecar_addr() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], SIDECAR_PORT))
 }
 
-fn is_sidecar_listening() -> bool {
-    TcpStream::connect_timeout(&sidecar_addr(), Duration::from_millis(120)).is_ok()
+fn answers_http(addr: &SocketAddr) -> bool {
+    let Ok(mut stream) = TcpStream::connect_timeout(addr, Duration::from_millis(120)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let request = format!("GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", addr);
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut status = [0u8; 12];
+    stream.read_exact(&mut status).is_ok() && status.ends_with(b" 200")
+}
+
+fn is_sidecar_ready() -> bool {
+    answers_http(&sidecar_addr())
 }
 
 fn is_external_http_url(url: &Url) -> bool {
@@ -52,13 +66,18 @@ fn current_uid() -> Option<String> {
     if uid.is_empty() { None } else { Some(uid) }
 }
 
-fn kickstart_launch_agent() -> bool {
+fn kickstart_launch_agent(restart: bool) -> bool {
     let Some(uid) = current_uid() else {
         return false;
     };
     let target = format!("gui/{}/{}", uid, LAUNCH_AGENT_LABEL);
-    Command::new("launchctl")
-        .args(["kickstart", "-k", &target])
+    let mut command = Command::new("launchctl");
+    command.arg("kickstart");
+    if restart {
+        command.arg("-k");
+    }
+    command
+        .arg(&target)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -81,21 +100,28 @@ fn spawn_detached_sidecar() {
         .spawn();
 }
 
-fn ensure_sidecar_ready(timeout: Duration) -> bool {
-    if is_sidecar_listening() {
-        return true;
-    }
-    if !kickstart_launch_agent() {
-        spawn_detached_sidecar();
-    }
+fn wait_for_sidecar(timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if is_sidecar_listening() {
+        if is_sidecar_ready() {
             return true;
         }
         thread::sleep(Duration::from_millis(100));
     }
     false
+}
+
+fn start_sidecar_until_ready(mut restart: bool) {
+    while restart || !is_sidecar_ready() {
+        // Without `restart`, a helper that is still booting is left alone
+        if !kickstart_launch_agent(restart) {
+            spawn_detached_sidecar();
+        }
+        restart = false;
+        if wait_for_sidecar(Duration::from_secs(30)) {
+            return;
+        }
+    }
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -125,7 +151,8 @@ fn load_sidecar_in_main_window(app: &AppHandle) {
 pub fn run() {
     let app = tauri::Builder::default()
         .setup(|app| {
-            let initial_url = if is_sidecar_listening() {
+            let ready = is_sidecar_ready();
+            let initial_url = if ready {
                 WebviewUrl::External(Url::parse(&sidecar_url())?)
             } else {
                 WebviewUrl::App(PathBuf::from("index.html"))
@@ -186,16 +213,7 @@ pub fn run() {
                     "restart_helper" => {
                         let handle = app.clone();
                         thread::spawn(move || {
-                            if !kickstart_launch_agent() {
-                                spawn_detached_sidecar();
-                            }
-                            let deadline = Instant::now() + Duration::from_secs(15);
-                            while Instant::now() < deadline {
-                                if is_sidecar_listening() {
-                                    break;
-                                }
-                                thread::sleep(Duration::from_millis(120));
-                            }
+                            start_sidecar_until_ready(true);
                             load_sidecar_in_main_window(&handle);
                         });
                     }
@@ -215,14 +233,11 @@ pub fn run() {
                 .build(app)?;
 
             let handle = app.handle().clone();
-            if is_sidecar_listening() {
-                show_main_window(&handle);
-            } else {
-                show_main_window(&handle);
+            show_main_window(&handle);
+            if !ready {
                 thread::spawn(move || {
-                    if ensure_sidecar_ready(Duration::from_secs(15)) {
-                        load_sidecar_in_main_window(&handle);
-                    }
+                    start_sidecar_until_ready(false);
+                    load_sidecar_in_main_window(&handle);
                 });
             }
 
@@ -242,4 +257,29 @@ pub fn run() {
             show_main_window(app_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn serve_once(response: &'static [u8]) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 256]);
+            let _ = stream.write_all(response);
+            thread::sleep(Duration::from_millis(700));
+        });
+        addr
+    }
+
+    #[test]
+    fn ready_only_when_the_app_page_is_served() {
+        assert!(answers_http(&serve_once(b"HTTP/1.1 200 OK\r\n\r\n")));
+        assert!(!answers_http(&serve_once(b"HTTP/1.1 503 Busy\r\n\r\n")));
+        assert!(!answers_http(&serve_once(b"")));
+    }
 }

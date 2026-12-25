@@ -1,0 +1,8 @@
+{
+  "name": "second-brain",
+  "version": "1.0.0",
+  "description": "Capture thoughts, decisions, and open questions verbatim into the Second Brain app over its local MCP server, and keep the brain tidy.",
+  "author": {
+    "name": "Charles Beaumont"
+  }
+}

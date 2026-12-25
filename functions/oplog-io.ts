@@ -26,7 +26,7 @@ import {
   serializeOp,
   type BrainOp,
 } from '../packages/core/oplog.js'
-import { embedSnippetInBackground } from './embeddings.js'
+import { embedSnippetsInBackground } from './embeddings.js'
 
 export const PUSH_DEBOUNCE_MS = 500
 
@@ -79,12 +79,15 @@ export const shardFilename = (deviceId: string, ts = Date.now()): string => {
   return `${deviceId}-${yyyy}-${mm}.jsonl`
 }
 
-export const shortId = (bytes = 4): string => randomBytes(bytes).toString('hex')
+const OP_ID_BYTES = 8
+
+export const shortId = (bytes = OP_ID_BYTES): string =>
+  randomBytes(bytes).toString('hex')
 
 export const makeOpBase = (
   ts = Date.now(),
 ): { id: string; ts: number; dev: string } => ({
-  id: shortId(4),
+  id: shortId(),
   ts,
   dev: getDeviceId(),
 })
@@ -153,17 +156,17 @@ export const bootstrapOplogFromBased = async (
   const [people, projects, topics, snippets] = await Promise.all([
     based.db
       .query('person')
-      .include('name', 'slug', 'role')
+      .include('name', 'slug', 'role', 'archivedAt')
       .range(0, 1000)
       .get(),
     based.db
       .query('project')
-      .include('name', 'slug', 'scope', 'status', 'description')
+      .include('name', 'slug', 'scope', 'status', 'description', 'archivedAt')
       .range(0, 1000)
       .get(),
     based.db
       .query('topic')
-      .include('name', 'slug', 'description')
+      .include('name', 'slug', 'scope', 'description', 'archivedAt')
       .range(0, 1000)
       .get(),
     based.db
@@ -189,7 +192,7 @@ export const bootstrapOplogFromBased = async (
   let assignedUuids = 0
   const baseTs = Date.now()
   const dev = getDeviceId(syncDir)
-  const opBase = (ts: number, id = shortId(4)) => ({ id, ts, dev })
+  const opBase = (ts: number, id = shortId()) => ({ id, ts, dev })
 
   for (const p of people) {
     if (loggedEntities.has(`person:${p.slug}`)) continue
@@ -200,6 +203,7 @@ export const bootstrapOplogFromBased = async (
       slug: p.slug,
       name: p.name,
       ...(p.role ? { role: p.role } : {}),
+      ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}),
     })
   }
 
@@ -214,6 +218,7 @@ export const bootstrapOplogFromBased = async (
       scope: (p.scope ?? 'work') as ProjectScope,
       status: (p.status ?? 'active') as ProjectStatus,
       ...(p.description ? { description: p.description } : {}),
+      ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}),
     })
   }
 
@@ -225,7 +230,9 @@ export const bootstrapOplogFromBased = async (
       entityType: 'topic',
       slug: t.slug,
       name: t.name,
+      scope: (t.scope ?? 'work') as ProjectScope,
       ...(t.description ? { description: t.description } : {}),
+      ...(t.archivedAt ? { archivedAt: t.archivedAt } : {}),
     })
   }
 
@@ -272,7 +279,11 @@ const sameNumberSet = (a: number[], b: number[]): boolean => {
 export const reconcileOplogIntoBased = async (
   based: BasedFunctionClient,
   syncDir: string,
-  opts?: { rebuild?: boolean },
+  opts?: {
+    rebuild?: boolean
+    onlyEntityKeys?: ReadonlySet<string>
+    onlySnippetUuids?: ReadonlySet<string>
+  },
 ): Promise<{
   opCount: number
   entitiesApplied: number
@@ -282,6 +293,8 @@ export const reconcileOplogIntoBased = async (
 }> => {
   const { ops } = readAllOplogFiles(syncDir)
   const state = reduceOps(ops)
+  const incremental =
+    !opts?.rebuild && Boolean(opts?.onlyEntityKeys || opts?.onlySnippetUuids)
 
   if (opts?.rebuild) {
     const [allSnippets, allPeople, allProjects, allTopics] = await Promise.all([
@@ -298,18 +311,49 @@ export const reconcileOplogIntoBased = async (
   }
 
   const entityIdByKey = new Map<string, number>()
-  let entitiesApplied = 0
+  if (incremental) {
+    const [existingPeople, existingProjects, existingTopics] =
+      await Promise.all([
+        based.db.query('person').include('id', 'slug').range(0, 1000).get(),
+        based.db.query('project').include('id', 'slug').range(0, 1000).get(),
+        based.db.query('topic').include('id', 'slug').range(0, 1000).get(),
+      ])
+    for (const p of existingPeople) entityIdByKey.set(`person:${p.slug}`, p.id)
+    for (const p of existingProjects)
+      entityIdByKey.set(`project:${p.slug}`, p.id)
+    for (const t of existingTopics) entityIdByKey.set(`topic:${t.slug}`, t.id)
+  }
 
-  for (const entity of state.entities) {
+  let entitiesApplied = 0
+  const pendingEntityUpserts: Array<{ key: string; handle: Promise<number> }> =
+    []
+
+  const targetEntities =
+    incremental && opts?.onlyEntityKeys
+      ? state.entities.filter(
+          (e) =>
+            opts.onlyEntityKeys!.has(`${e.type}:${e.slug}`) ||
+            (!e.deleted && !entityIdByKey.has(`${e.type}:${e.slug}`)),
+        )
+      : state.entities
+
+  for (const entity of targetEntities) {
     const key = `${entity.type}:${entity.slug}`
     if (entity.deleted) {
-      const existing = await based.db
-        .query(entity.type, { slug: entity.slug })
-        .include('id')
-        .get()
-      if (existing) {
-        based.db.delete(entity.type, existing.id)
+      const knownId = entityIdByKey.get(key)
+      if (knownId !== undefined) {
+        based.db.delete(entity.type, knownId)
+        entityIdByKey.delete(key)
         entitiesApplied++
+      } else if (!incremental) {
+        const existing = await based.db
+          .query(entity.type, { slug: entity.slug })
+          .include('id')
+          .get()
+        if (existing) {
+          based.db.delete(entity.type, existing.id)
+          entitiesApplied++
+        }
       }
       continue
     }
@@ -323,6 +367,7 @@ export const reconcileOplogIntoBased = async (
               name: entity.name,
               slug: entity.slug,
               ...(entity.role !== null ? { role: entity.role } : {}),
+              archivedAt: entity.archivedAt ?? 0,
             },
           )
         : entity.type === 'project'
@@ -337,6 +382,7 @@ export const reconcileOplogIntoBased = async (
                 ...(entity.description !== null
                   ? { description: entity.description }
                   : {}),
+                archivedAt: entity.archivedAt ?? 0,
               },
             )
           : based.db.upsert(
@@ -345,38 +391,84 @@ export const reconcileOplogIntoBased = async (
               {
                 name: entity.name,
                 slug: entity.slug,
+                scope: entity.scope,
                 ...(entity.description !== null
                   ? { description: entity.description }
                   : {}),
+                archivedAt: entity.archivedAt ?? 0,
               },
             )
-    await based.db.drain()
-    entityIdByKey.set(key, await handle)
+    pendingEntityUpserts.push({ key, handle })
     entitiesApplied++
+  }
+
+  if (entitiesApplied > 0) {
+    await based.db.drain()
+    const ids = await Promise.all(pendingEntityUpserts.map((e) => e.handle))
+    for (let i = 0; i < pendingEntityUpserts.length; i++) {
+      entityIdByKey.set(pendingEntityUpserts[i]!.key, ids[i]!)
+    }
+  }
+
+  const targetSnippets =
+    incremental && opts?.onlySnippetUuids
+      ? state.snippets.filter((s) => opts.onlySnippetUuids!.has(s.uuid))
+      : state.snippets
+
+  const existingByUuid = new Map<
+    string,
+    Awaited<
+      ReturnType<ReturnType<typeof based.db.query<'snippet'>>['include']>
+    > extends never
+      ? never
+      : {
+          id: number
+          body: string
+          kind: string | null
+          status: string | null
+          resolvedAt: number | null
+          archivedAt: number | null
+          unassigned: boolean
+          people: Array<{ id: number }>
+          projects: Array<{ id: number }>
+          topics: Array<{ id: number }>
+        }
+  >()
+
+  if (!opts?.rebuild && targetSnippets.length > 0) {
+    const queried = await Promise.all(
+      targetSnippets.map((target) =>
+        based.db
+          .query('snippet', { uuid: target.uuid })
+          .include(
+            'id',
+            'body',
+            'kind',
+            'status',
+            'resolvedAt',
+            'archivedAt',
+            'unassigned',
+            'people.id',
+            'projects.id',
+            'topics.id',
+          )
+          .get(),
+      ),
+    )
+    for (let i = 0; i < targetSnippets.length; i++) {
+      const row = queried[i]
+      if (row) existingByUuid.set(targetSnippets[i]!.uuid, row)
+    }
   }
 
   let snippetsCreated = 0
   let snippetsUpdated = 0
   let snippetsDeleted = 0
+  const pendingCreates: Array<{ handle: Promise<number>; body: string }> = []
   const toEmbed: Array<{ id: number; body: string }> = []
 
-  for (const target of state.snippets) {
-    const existing = await based.db
-      .query('snippet', { uuid: target.uuid })
-      .include(
-        'id',
-        'body',
-        'kind',
-        'status',
-        'resolvedAt',
-        'archivedAt',
-        'unassigned',
-        'hasEmbedding',
-        'people.id',
-        'projects.id',
-        'topics.id',
-      )
-      .get()
+  for (const target of targetSnippets) {
+    const existing = existingByUuid.get(target.uuid)
 
     if (target.deleted) {
       if (existing) {
@@ -418,10 +510,8 @@ export const reconcileOplogIntoBased = async (
         ...(projects.length > 0 ? { projects } : {}),
         ...(topics.length > 0 ? { topics } : {}),
       })
-      await based.db.drain()
-      const newId = await handle
+      pendingCreates.push({ handle, body: target.body })
       snippetsCreated++
-      toEmbed.push({ id: newId, body: target.body })
       continue
     }
 
@@ -472,11 +562,17 @@ export const reconcileOplogIntoBased = async (
     }
   }
 
-  await based.db.drain()
-
-  for (const item of toEmbed) {
-    embedSnippetInBackground(based, item.id, item.body)
+  if (snippetsCreated > 0 || snippetsUpdated > 0 || snippetsDeleted > 0) {
+    await based.db.drain()
+    if (pendingCreates.length > 0) {
+      const createdIds = await Promise.all(pendingCreates.map((c) => c.handle))
+      for (let i = 0; i < pendingCreates.length; i++) {
+        toEmbed.push({ id: createdIds[i]!, body: pendingCreates[i]!.body })
+      }
+    }
   }
+
+  embedSnippetsInBackground(based, toEmbed)
 
   return {
     opCount: state.opCount,

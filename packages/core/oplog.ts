@@ -22,6 +22,7 @@ export type EntityUpsertOp = BaseOp & {
   description?: string | null
   scope?: ProjectScope
   status?: ProjectStatus
+  archivedAt?: number | null
 }
 
 export type EntityDeleteOp = BaseOp & {
@@ -91,6 +92,12 @@ export type SnippetUnarchiveOp = BaseOp & {
   uuid: string
 }
 
+export type PrefSetOp = BaseOp & {
+  op: 'pref.set'
+  key: string
+  value: unknown
+}
+
 export type BrainOp =
   | EntityUpsertOp
   | EntityDeleteOp
@@ -103,6 +110,7 @@ export type BrainOp =
   | SnippetArchiveOp
   | SnippetUnarchiveOp
   | SnippetDeleteOp
+  | PrefSetOp
 
 type Stamp = readonly [number, string, string]
 
@@ -129,6 +137,7 @@ export type MaterializedEntity = {
   description: string | null
   scope: ProjectScope
   status: ProjectStatus
+  archivedAt: number | null
   deleted: boolean
 }
 
@@ -147,6 +156,7 @@ export type MaterializedSnippet = {
 export type MaterializedBrain = {
   entities: MaterializedEntity[]
   snippets: MaterializedSnippet[]
+  prefs: Record<string, unknown>
   opCount: number
 }
 
@@ -163,6 +173,8 @@ type EntityAcc = {
   scopeStamp?: Stamp
   status: ProjectStatus
   statusStamp?: Stamp
+  archivedAt: number | null
+  archiveStamp?: Stamp
   aliveStamp?: Stamp
   deletedStamp?: Stamp
 }
@@ -201,6 +213,7 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
 
   const entityMap = new Map<string, EntityAcc>()
   const snippetMap = new Map<string, SnippetAcc>()
+  const prefMap = new Map<string, { value: unknown; stamp: Stamp }>()
 
   const ensureEntity = (
     type: EntityType,
@@ -219,6 +232,7 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
         description: null,
         scope: 'work',
         status: 'active',
+        archivedAt: null,
       }
       entityMap.set(key, acc)
     }
@@ -274,6 +288,11 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
       if (op.status !== undefined && isNewer(stamp, acc.statusStamp)) {
         acc.status = op.status
         acc.statusStamp = stamp
+      }
+      if (op.archivedAt !== undefined && isNewer(stamp, acc.archiveStamp)) {
+        acc.archivedAt =
+          op.archivedAt && op.archivedAt > 0 ? op.archivedAt : null
+        acc.archiveStamp = stamp
       }
       continue
     }
@@ -415,6 +434,14 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
     if (op.op === 'snippet.delete') {
       const acc = ensureSnippet(op.uuid, op.ts)
       if (isNewer(stamp, acc.deletedStamp)) acc.deletedStamp = stamp
+      continue
+    }
+
+    if (op.op === 'pref.set') {
+      const prev = prefMap.get(op.key)
+      if (!prev || isNewer(stamp, prev.stamp)) {
+        prefMap.set(op.key, { value: op.value, stamp })
+      }
     }
   }
 
@@ -434,6 +461,7 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
       description: acc.description,
       scope: acc.scope,
       status: acc.status,
+      archivedAt: acc.archivedAt,
       deleted,
     })
   }
@@ -468,7 +496,10 @@ export const reduceOps = (rawOps: BrainOp[]): MaterializedBrain => {
     })
   }
 
-  return { entities, snippets, opCount: uniqueOps.length }
+  const prefs: Record<string, unknown> = {}
+  for (const [k, entry] of prefMap.entries()) prefs[k] = entry.value
+
+  return { entities, snippets, prefs, opCount: uniqueOps.length }
 }
 
 const ENTITY_TO_CODE: Record<EntityType, string> = {
@@ -530,8 +561,9 @@ export const serializeOp = (op: BrainOp): string => {
       ) {
         out.d = op.description
       }
-      if (op.scope && op.scope !== 'work') out.sc = op.scope
+      if (op.scope) out.sc = op.scope
       if (op.status && op.status !== 'active') out.st = op.status
+      if (op.archivedAt !== undefined) out.ar = op.archivedAt ?? 0
       return JSON.stringify(out)
     }
 
@@ -645,6 +677,15 @@ export const serializeOp = (op: BrainOp): string => {
         i: op.id,
         u: op.uuid,
       })
+
+    case 'pref.set':
+      return JSON.stringify({
+        o: 'ps',
+        t: op.ts,
+        i: op.id,
+        k: op.key,
+        v: op.value,
+      })
   }
 }
 
@@ -682,6 +723,9 @@ const parseCompactOp = (
           : {}),
         ...(raw.st === 'active' || raw.st === 'paused' || raw.st === 'done'
           ? { status: raw.st }
+          : {}),
+        ...(typeof raw.ar === 'number'
+          ? { archivedAt: raw.ar > 0 ? raw.ar : null }
           : {}),
       }
     }
@@ -809,6 +853,17 @@ const parseCompactOp = (
     case 'sd':
       if (typeof raw.i !== 'string' || typeof raw.u !== 'string') return null
       return { id: raw.i, ts, dev, op: 'snippet.delete', uuid: raw.u }
+
+    case 'ps':
+      if (typeof raw.i !== 'string' || typeof raw.k !== 'string') return null
+      return {
+        id: raw.i,
+        ts,
+        dev,
+        op: 'pref.set',
+        key: raw.k,
+        value: raw.v,
+      }
 
     default:
       return null

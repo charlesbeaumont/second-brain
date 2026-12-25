@@ -5,3 +5,9 @@ CREATE TABLE IF NOT EXISTS ops (
   ts      INTEGER NOT NULL,
   payload TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS devices (
+  dev        TEXT PRIMARY KEY,
+  last_seq   INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
