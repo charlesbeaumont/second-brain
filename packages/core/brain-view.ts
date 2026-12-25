@@ -31,6 +31,7 @@ export type EntitySummary = EntityTag & {
   description?: string | null
   scope?: ProjectScope | null
   status?: ProjectStatus | null
+  archivedAt?: number | null
   updatedAt?: number | null
 }
 
@@ -157,22 +158,22 @@ export const weekBucket = (
 
 export type ParsedSearch = {
   textQuery: string
-  slashQuery: string
-  isSlashActive: boolean
+  tagQuery: string
+  isTagActive: boolean
 }
 
 export const parseSearchInput = (raw: string): ParsedSearch => {
-  const match = raw.match(/(?:^|\s)\/(.*)$/)
+  const match = raw.match(/(?:^|\s)#(.*)$/)
   if (!match) {
-    return { textQuery: raw.trim(), slashQuery: '', isSlashActive: false }
+    return { textQuery: raw.trim(), tagQuery: '', isTagActive: false }
   }
   const idx = match.index ?? 0
   const textQuery = raw.slice(0, idx).trim()
-  return { textQuery, slashQuery: (match[1] ?? '').trim(), isSlashActive: true }
+  return { textQuery, tagQuery: (match[1] ?? '').trim(), isTagActive: true }
 }
 
-export const stripTrailingSlashToken = (raw: string): string => {
-  const match = raw.match(/(?:^|\s)\/(.*)$/)
+export const stripTrailingTagToken = (raw: string): string => {
+  const match = raw.match(/(?:^|\s)#(.*)$/)
   if (!match) return raw
   const idx = match.index ?? 0
   return raw.slice(0, idx).trim()
@@ -215,6 +216,7 @@ export type FilterState = {
   searchQuery: string
   pinnedTags: EntityTag[]
   selectedEntity: EntityTag | null
+  retainedIds?: ReadonlySet<number>
 }
 
 const matchesTextOrTags = (snippet: SnippetView, q: string): boolean => {
@@ -251,8 +253,18 @@ export const filterSnippets = (
       }
     }
     if (!allPinnedMatch) continue
-    if (state.clusterMode === 'thread' && snippet.kind !== 'thread') continue
-    if (state.clusterMode === 'inbox' && !snippet.unassigned) continue
+    if (state.clusterMode === 'thread') {
+      const isOpenThread =
+        snippet.kind === 'thread' && snippet.status === 'open'
+      if (!isOpenThread && !state.retainedIds?.has(snippet.id)) continue
+    }
+    if (
+      state.clusterMode === 'inbox' &&
+      !snippet.unassigned &&
+      !state.retainedIds?.has(snippet.id)
+    ) {
+      continue
+    }
     if (q && !matchesTextOrTags(snippet, q)) continue
     out.push(snippet)
   }
@@ -354,8 +366,11 @@ export const buildEntityDirectory = (
   }
 
   const typedEntities = allEntities.filter((e) => e.type === type)
-  const ranked = rawQuery.trim()
-    ? rankEntities(typedEntities, rawQuery)
+  const q = normalize(rawQuery)
+  const ranked = q
+    ? rankEntities(typedEntities, rawQuery).filter(
+        (e) => normalize(e.name).includes(q) || normalize(e.slug).includes(q),
+      )
     : typedEntities
 
   const items: DirectoryItem[] = ranked.map((entity) => ({
@@ -369,12 +384,22 @@ export const buildEntityDirectory = (
   }))
 
   if (!rawQuery.trim()) {
+    const scopeRank = (item: DirectoryItem): number =>
+      type === 'project' || type === 'topic'
+        ? (item.scope ?? 'work') === 'personal'
+          ? 1
+          : 0
+        : 0
     items.sort(
       (a, b) =>
+        (a.archivedAt ? 1 : 0) - (b.archivedAt ? 1 : 0) ||
+        (a.archivedAt ? 0 : scopeRank(a) - scopeRank(b)) ||
         b.latestAt - a.latestAt ||
         b.count - a.count ||
         a.name.localeCompare(b.name),
     )
+  } else {
+    items.sort((a, b) => (a.archivedAt ? 1 : 0) - (b.archivedAt ? 1 : 0))
   }
 
   return items
@@ -385,6 +410,7 @@ export const clusterSnippets = (
   mode: ClusterMode,
   now: number,
   pinnedThreadStatus?: ReadonlyMap<number, ThreadStatus>,
+  retainedIds?: ReadonlySet<number>,
 ): ClusterGroup[] => {
   if (mode === 'logbook') {
     const items = [...snippets]
@@ -399,7 +425,7 @@ export const clusterSnippets = (
 
   if (mode === 'inbox') {
     const items = sortClusterItems(
-      snippets.filter((s) => s.unassigned),
+      snippets.filter((s) => s.unassigned || retainedIds?.has(s.id)),
       false,
     )
     return items.length > 0 ? [{ key: 'inbox', label: 'Inbox', items }] : []
@@ -427,30 +453,14 @@ export const clusterSnippets = (
     const open = sortClusterItems(
       snippets.filter(
         (s) =>
-          s.kind === 'thread' &&
-          (pinnedThreadStatus?.get(s.id) ?? s.status) === 'open',
+          (s.kind === 'thread' && s.status === 'open') ||
+          retainedIds?.has(s.id),
       ),
       false,
     )
-    const resolved = sortClusterItems(
-      snippets.filter(
-        (s) =>
-          s.kind === 'thread' &&
-          (pinnedThreadStatus?.get(s.id) ?? s.status) === 'resolved',
-      ),
-      false,
-    )
-    const groups: ClusterGroup[] = []
-    if (open.length > 0)
-      groups.push({ key: 'thread:open', label: 'Active threads', items: open })
-    if (resolved.length > 0) {
-      groups.push({
-        key: 'thread:resolved',
-        label: 'Resolved',
-        items: resolved,
-      })
-    }
-    return groups
+    return open.length > 0
+      ? [{ key: 'thread:open', label: 'Active threads', items: open }]
+      : []
   }
 
   const byEntity = new Map<

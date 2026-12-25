@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "second-brain": {
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "PATH=\"$HOME/.local/share/mise/installs/node/24.11.1/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH\" exec node \"${SECOND_BRAIN_MCP_SERVER:-/Applications/Second Brain.app/Contents/Resources/mcp/server.mjs}\""
+      ],
+      "env": {
+        "SECOND_BRAIN_URL": "ws://127.0.0.1:1234"
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -19,7 +20,14 @@ import {
   readKeychainSecret,
   writeKeychainSecret,
 } from './keychain.js'
-import { readAllOplogFiles, shardFilename } from './oplog-io.js'
+import {
+  bootstrapOplogFromBased,
+  getDeviceId,
+  readAllOplogFiles,
+  reconcileOplogIntoBased,
+  shardFilename,
+} from './oplog-io.js'
+import { withSyncLock } from './sync-lock.js'
 
 export type CloudSyncConfig = {
   url: string
@@ -39,7 +47,10 @@ export type CloudSyncResult = {
   encrypted: boolean
   pulled: number
   pushed: number
+  tooLarge: number
   latestSeq: number
+  touchedEntityKeys: string[]
+  touchedSnippetUuids: string[]
 }
 
 type RemoteOpRow = {
@@ -53,7 +64,26 @@ type RemoteOpRow = {
 const KEYCHAIN_ACCOUNT = 'cloud-sync-config'
 const AUTH_FILE = 'cloud-auth.json'
 const STATE_FILE = 'cloud-state.json'
+const PENDING_APPLY_FILE = 'pending-apply'
 const PUSH_BATCH_SIZE = 200
+const PUSH_BATCH_BYTES = 200 * 1024
+const REQUEST_TIMEOUT_MS = 20_000
+
+const requestCloud = async (
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<{ ok: boolean; status: number; text: string }> => {
+  const signal = AbortSignal.timeout(timeoutMs)
+  try {
+    const res = await fetchImpl(url, { ...init, signal })
+    return { ok: res.ok, status: res.status, text: await res.text() }
+  } catch (err) {
+    if (signal.aborted) throw new Error('Cloud sync timed out')
+    throw err
+  }
+}
 
 const normalizeUrl = (raw: string): string => raw.trim().replace(/\/+$/, '')
 
@@ -160,34 +190,77 @@ const loadState = (syncDir: string): CloudSyncState => {
 
 const saveState = (syncDir: string, state: CloudSyncState): void => {
   mkdirSync(syncDir, { recursive: true })
-  writeFileSync(join(syncDir, STATE_FILE), JSON.stringify(state, null, 2), {
+  const path = join(syncDir, STATE_FILE)
+  writeFileSync(`${path}.tmp`, JSON.stringify(state, null, 2), {
     encoding: 'utf8',
     mode: 0o600,
   })
+  renameSync(`${path}.tmp`, path)
 }
 
 export const verifyCloudConnection = async (
   config: CloudSyncConfig,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ latestSeq: number }> => {
-  const res = await fetchImpl(`${normalizeUrl(config.url)}/health`, {
-    headers: { Authorization: `Bearer ${config.token.trim()}` },
-  })
+  const res = await requestCloud(
+    fetchImpl,
+    `${normalizeUrl(config.url)}/health`,
+    { headers: { Authorization: `Bearer ${config.token.trim()}` } },
+  )
   if (!res.ok) {
     throw new Error(
-      `Cloud sync health check failed (${res.status}): ${await res.text()}`,
+      `Cloud sync health check failed (${res.status}): ${res.text}`,
     )
   }
-  const json = (await res.json()) as { ok?: boolean; latestSeq?: number }
+  const json = JSON.parse(res.text) as { ok?: boolean; latestSeq?: number }
   if (!json.ok) throw new Error('Unexpected cloud sync health response')
   return { latestSeq: Number(json.latestSeq ?? 0) }
 }
+
+type OutgoingOp = { id: string; json: string }
+
+const batchOutgoingOps = (
+  ops: BrainOp[],
+  encKey: string | undefined,
+): OutgoingOp[][] => {
+  const batches: OutgoingOp[][] = []
+  let current: OutgoingOp[] = []
+  let bytes = 0
+  for (const op of ops) {
+    const serialized = serializeOp(op)
+    const json = JSON.stringify({
+      id: op.id,
+      dev: op.dev,
+      ts: Math.round(op.ts),
+      payload: encKey ? encryptOpPayload(serialized, encKey) : serialized,
+    })
+    const size = Buffer.byteLength(json) + 1
+    if (
+      current.length > 0 &&
+      (current.length >= PUSH_BATCH_SIZE || bytes + size > PUSH_BATCH_BYTES)
+    ) {
+      batches.push(current)
+      current = []
+      bytes = 0
+    }
+    current.push({ id: op.id, json })
+    bytes += size
+  }
+  if (current.length > 0) batches.push(current)
+  return batches
+}
+
+// Present while pulled ops are in the log but maybe not in the database yet.
+// scripts/rollback.sh writes it too, so a restored database catches up.
+const markPendingApply = (syncDir: string): void =>
+  writeFileSync(join(syncDir, PENDING_APPLY_FILE), '', { mode: 0o600 })
 
 export const syncWithCloud = async (opts: {
   syncDir: string
   config: CloudSyncConfig
   fullPull?: boolean
   fetchImpl?: typeof fetch
+  timeoutMs?: number
 }): Promise<CloudSyncResult> => {
   const { syncDir, config } = opts
   const doFetch = opts.fetchImpl ?? fetch
@@ -210,19 +283,23 @@ export const syncWithCloud = async (opts: {
   let pushed = 0
   let since = opts.fullPull ? 0 : state.lastPulledSeq
   let latestSeq = state.lastPulledSeq
+  const touchedEntityKeys = new Set<string>()
+  const touchedSnippetUuids = new Set<string>()
 
   // 1. Pull only new ops since `lastPulledSeq` (paginated)
+  const devId = getDeviceId(syncDir)
   let hasMore = true
   while (hasMore) {
-    const res = await doFetch(`${baseUrl}/ops?since=${since}&limit=2000`, {
-      headers: { Authorization: `Bearer ${config.token}` },
-    })
+    const res = await requestCloud(
+      doFetch,
+      `${baseUrl}/ops?since=${since}&limit=2000&dev=${encodeURIComponent(devId)}`,
+      { headers: { Authorization: `Bearer ${config.token}` } },
+      opts.timeoutMs,
+    )
     if (!res.ok) {
-      throw new Error(
-        `Cloud sync pull failed (${res.status}): ${await res.text()}`,
-      )
+      throw new Error(`Cloud sync pull failed (${res.status}): ${res.text}`)
     }
-    const page = (await res.json()) as {
+    const page = JSON.parse(res.text) as {
       ops: RemoteOpRow[]
       latestSeq: number
       hasMore: boolean
@@ -238,13 +315,30 @@ export const syncWithCloud = async (opts: {
       const plainPayload = decryptOpPayload(row.payload, encKey)
       const parsed = parseJsonlOps(plainPayload, row.dev)
       if (parsed.length === 0) continue
+      const op = parsed[0]!
+      if (op.op === 'entity.upsert' || op.op === 'entity.delete') {
+        touchedEntityKeys.add(`${op.entityType}:${op.slug}`)
+      } else if (op.op !== 'pref.set') {
+        touchedSnippetUuids.add(op.uuid)
+        if (op.op === 'snippet.create' && op.tags) {
+          for (const [eType, eSlug] of op.tags) {
+            touchedEntityKeys.add(`${eType}:${eSlug}`)
+          }
+        } else if (
+          op.op === 'snippet.addTag' ||
+          op.op === 'snippet.removeTag'
+        ) {
+          touchedEntityKeys.add(`${op.entityType}:${op.slug}`)
+        }
+      }
       const shard = shardFilename(row.dev, row.ts)
       const list = byShard.get(shard) ?? []
-      list.push(serializeOp(parsed[0]!))
+      list.push(serializeOp(op))
       byShard.set(shard, list)
       pulled++
     }
 
+    if (byShard.size > 0) markPendingApply(syncDir)
     for (const [shard, lines] of byShard) {
       appendFileSync(join(eventsDir, shard), `${lines.join('\n')}\n`, {
         encoding: 'utf8',
@@ -252,6 +346,11 @@ export const syncWithCloud = async (opts: {
       })
     }
 
+    // Only rows this device actually read may move the cursor: the server's
+    // latestSeq can already include ops another device pushed in between.
+    state.lastPulledSeq = Math.max(state.lastPulledSeq, since)
+    state.pushedIds = Array.from(pushedSet)
+    saveState(syncDir, state)
     latestSeq = Math.max(latestSeq, Number(page.latestSeq ?? since))
     hasMore = Boolean(page.hasMore)
   }
@@ -265,39 +364,50 @@ export const syncWithCloud = async (opts: {
     toPush.push(op)
   }
 
-  for (let i = 0; i < toPush.length; i += PUSH_BATCH_SIZE) {
-    const chunk = toPush.slice(i, i + PUSH_BATCH_SIZE)
-    const res = await doFetch(`${baseUrl}/ops`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        ops: chunk.map((op) => {
-          const serialized = serializeOp(op)
-          return {
-            id: op.id,
-            dev: op.dev,
-            ts: Math.round(op.ts),
-            payload: encKey ? encryptOpPayload(serialized, encKey) : serialized,
-          }
-        }),
-      }),
-    })
-    if (!res.ok) {
-      throw new Error(
-        `Cloud sync push failed (${res.status}): ${await res.text()}`,
-      )
+  const postOps = async (
+    batch: OutgoingOp[],
+  ): Promise<{ ok: boolean; status: number; text: string }> => {
+    const res = await requestCloud(
+      doFetch,
+      `${baseUrl}/ops`,
+      {
+        method: 'POST',
+        headers,
+        body: `{"ops":[${batch.map((o) => o.json).join(',')}]}`,
+      },
+      opts.timeoutMs,
+    )
+    if (res.ok) {
+      for (const o of batch) pushedSet.add(o.id)
+      pushed += batch.length
+      const { latestSeq: seq } = JSON.parse(res.text) as { latestSeq?: number }
+      latestSeq = Math.max(latestSeq, Number(seq ?? 0))
+      state.pushedIds = Array.from(pushedSet)
+      saveState(syncDir, state)
     }
-    const pushJson = (await res.json()) as {
-      latestSeq: number
-      inserted: number
-    }
-    for (const op of chunk) pushedSet.add(op.id)
-    pushed += chunk.length
-    latestSeq = Math.max(latestSeq, Number(pushJson.latestSeq ?? latestSeq))
+    return res
   }
 
-  state.lastPulledSeq = Math.max(since, latestSeq)
-  state.pushedIds = Array.from(pushedSet)
+  let tooLarge = 0
+  for (const batch of batchOutgoingOps(toPush, encKey)) {
+    const res = await postOps(batch)
+    if (res.ok) continue
+    if (res.status !== 400 && res.status !== 413) {
+      throw new Error(`Cloud sync push failed (${res.status}): ${res.text}`)
+    }
+    // One op the server refuses must not hold back the others
+    for (const single of batch) {
+      const retry = batch.length === 1 ? res : await postOps([single])
+      if (retry.ok) continue
+      if (retry.status !== 400 && retry.status !== 413) {
+        throw new Error(
+          `Cloud sync push failed (${retry.status}): ${retry.text}`,
+        )
+      }
+      tooLarge++
+    }
+  }
+
   state.lastSyncedAt = Date.now()
   saveState(syncDir, state)
 
@@ -307,7 +417,10 @@ export const syncWithCloud = async (opts: {
     encrypted: Boolean(encKey),
     pulled,
     pushed,
-    latestSeq: state.lastPulledSeq,
+    tooLarge,
+    latestSeq,
+    touchedEntityKeys: Array.from(touchedEntityKeys),
+    touchedSnippetUuids: Array.from(touchedSnippetUuids),
   }
 }
 
@@ -320,3 +433,55 @@ export const getCloudSyncStatusMeta = (
     lastSyncedAt: state.lastSyncedAt ?? null,
   }
 }
+
+export const syncAndApply = (
+  based: BasedFunctionClient,
+  opts: {
+    syncDir: string
+    config: CloudSyncConfig | null
+    fullPull?: boolean
+    rebuild?: boolean
+    fetchImpl?: typeof fetch
+  },
+) =>
+  withSyncLock(opts.syncDir, async () => {
+    const { syncDir, config, fetchImpl } = opts
+    const marker = join(syncDir, PENDING_APPLY_FILE)
+    const interrupted = existsSync(marker)
+    const boot = await bootstrapOplogFromBased(based, syncDir)
+
+    let cloud: CloudSyncResult | null = null
+    let cloudError: unknown
+    if (config) {
+      try {
+        cloud = await syncWithCloud({
+          syncDir,
+          config,
+          fullPull: opts.fullPull,
+          fetchImpl,
+        })
+      } catch (err) {
+        cloudError = err
+      }
+    }
+
+    // Ops pulled before a failed push still belong in the database
+    if (opts.rebuild && !cloudError) markPendingApply(syncDir)
+    const needsApply = !config || opts.rebuild || existsSync(marker)
+    const incremental = cloud && !interrupted && !opts.fullPull
+    const applied =
+      needsApply && !(opts.rebuild && cloudError)
+        ? await reconcileOplogIntoBased(based, syncDir, {
+            rebuild: Boolean(opts.rebuild),
+            ...(cloud && incremental
+              ? {
+                  onlyEntityKeys: new Set(cloud.touchedEntityKeys),
+                  onlySnippetUuids: new Set(cloud.touchedSnippetUuids),
+                }
+              : {}),
+          })
+        : null
+    if (applied) rmSync(marker, { force: true })
+    if (cloudError) throw cloudError
+    return { boot, cloud, applied }
+  })

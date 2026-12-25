@@ -19,9 +19,15 @@ type PushOpInput = {
   payload: string
 }
 
-const MAX_POST_BYTES = 256 * 1024
+type DeviceRow = {
+  dev: string
+  last_seq: number
+  updated_at: number
+}
+
+const MAX_POST_BYTES = 1_500_000
 const MAX_BATCH_OPS = 500
-const MAX_PAYLOAD_CHARS = 64 * 1024
+const MAX_PAYLOAD_CHARS = 1_000_000
 
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), {
@@ -70,6 +76,54 @@ const getLatestSeq = async (db: D1Database): Promise<number> => {
   return Number(row?.latest ?? 0)
 }
 
+const getOpStats = async (
+  db: D1Database,
+): Promise<{ latestSeq: number; opCount: number }> => {
+  const row = await db
+    .prepare('SELECT COALESCE(MAX(seq), 0) AS latest, COUNT(*) AS cnt FROM ops')
+    .first<{ latest: number; cnt: number }>()
+  return {
+    latestSeq: Number(row?.latest ?? 0),
+    opCount: Number(row?.cnt ?? 0),
+  }
+}
+
+const validateOpInput = (op: PushOpInput): boolean =>
+  Boolean(
+    op &&
+    typeof op.id === 'string' &&
+    typeof op.dev === 'string' &&
+    typeof op.ts === 'number' &&
+    typeof op.payload === 'string' &&
+    op.id &&
+    op.id.length <= 128 &&
+    op.dev.length <= 128 &&
+    op.payload &&
+    op.payload.length <= MAX_PAYLOAD_CHARS,
+  )
+
+const recordDeviceWatermark = async (
+  db: D1Database,
+  dev: string,
+  seq: number,
+): Promise<void> => {
+  const clean = dev.trim()
+  if (!clean || clean.length > 128) return
+  try {
+    await db
+      .prepare(
+        `INSERT INTO devices (dev, last_seq, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(dev) DO UPDATE SET
+           last_seq = MAX(devices.last_seq, excluded.last_seq),
+           updated_at = excluded.updated_at`,
+      )
+      .bind(clean, Math.max(0, Math.floor(seq)), Date.now())
+      .run()
+  } catch {
+    // Allow reads to proceed even before devices table migration runs
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (!(await isAuthorized(request, env))) {
@@ -79,8 +133,22 @@ export default {
     const url = new URL(request.url)
 
     if (request.method === 'GET' && url.pathname === '/health') {
-      const latestSeq = await getLatestSeq(env.DB)
-      return json({ ok: true, latestSeq })
+      const { latestSeq, opCount } = await getOpStats(env.DB)
+      let devices: Array<{ dev: string; lastSeq: number; updatedAt: number }> =
+        []
+      try {
+        const devRows = await env.DB.prepare(
+          'SELECT dev, last_seq, updated_at FROM devices ORDER BY updated_at DESC',
+        ).all<DeviceRow>()
+        devices = (devRows.results ?? []).map((r) => ({
+          dev: r.dev,
+          lastSeq: Number(r.last_seq),
+          updatedAt: Number(r.updated_at),
+        }))
+      } catch {
+        devices = []
+      }
+      return json({ ok: true, latestSeq, opCount, devices })
     }
 
     if (request.method === 'GET' && url.pathname === '/ops') {
@@ -92,6 +160,7 @@ export default {
         Math.max(Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 2000, 1),
         2000,
       )
+      const devParam = url.searchParams.get('dev')?.trim() ?? ''
 
       const result = await env.DB.prepare(
         'SELECT seq, id, dev, ts, payload FROM ops WHERE seq > ? ORDER BY seq ASC LIMIT ?',
@@ -104,6 +173,10 @@ export default {
       const ops = hasMore ? rows.slice(0, limit) : rows
       const latestSeq =
         ops.length > 0 ? ops[ops.length - 1]!.seq : await getLatestSeq(env.DB)
+
+      if (devParam && !hasMore) {
+        await recordDeviceWatermark(env.DB, devParam, latestSeq)
+      }
 
       return json({ ops, latestSeq, hasMore })
     }
@@ -140,18 +213,7 @@ export default {
       )
       const batch: D1PreparedStatement[] = []
       for (const op of incoming) {
-        if (
-          !op ||
-          typeof op.id !== 'string' ||
-          typeof op.dev !== 'string' ||
-          typeof op.ts !== 'number' ||
-          typeof op.payload !== 'string' ||
-          !op.id ||
-          op.id.length > 128 ||
-          op.dev.length > 128 ||
-          !op.payload ||
-          op.payload.length > MAX_PAYLOAD_CHARS
-        ) {
+        if (!validateOpInput(op)) {
           return json({ error: 'Invalid op entry' }, 400)
         }
         batch.push(stmt.bind(op.id, op.dev, Math.round(op.ts), op.payload))

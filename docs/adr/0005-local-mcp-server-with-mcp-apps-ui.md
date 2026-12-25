@@ -1,6 +1,6 @@
 # ADR-0005: Local MCP server with MCP Apps UI and human-curated boundaries
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0016
 - **Date:** 2026-12-02
 - **Scope:** MCP & Agents
 

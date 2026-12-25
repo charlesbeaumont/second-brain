@@ -35,7 +35,7 @@ jobs:
         working-directory: cloud/sync-worker
         run: |
           pnpm install --frozen-lockfile
-          npx tsc --noEmit
+          pnpm exec tsc --noEmit
           pnpm audit --audit-level=high
 
   rust-audit:
@@ -46,4 +46,4 @@ jobs:
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          cargo-lock-path: clients/desktop/Cargo.lock
+          working-directory: clients/desktop

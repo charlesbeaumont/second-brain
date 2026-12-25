@@ -1,10 +1,11 @@
 import type { BasedFunction } from '@based'
+import { reduceOps } from '../../packages/core/oplog.js'
 import {
   clearStoredCloudAuth,
   getCloudConfig,
   getCloudSyncStatusMeta,
   saveStoredCloudAuth,
-  syncWithCloud,
+  syncAndApply,
   verifyCloudConnection,
 } from '../cloud-sync.js'
 import {
@@ -13,10 +14,11 @@ import {
 } from '../embeddings.js'
 import { deleteKeychainSecret, writeKeychainSecret } from '../keychain.js'
 import {
+  appendLocalOps,
   bootstrapOplogFromBased,
   getDeviceId,
+  makeOpBase,
   readAllOplogFiles,
-  reconcileOplogIntoBased,
   resolveSyncDir,
 } from '../oplog-io.js'
 
@@ -26,6 +28,7 @@ export type SyncOplogPayload = {
     | 'sync'
     | 'bootstrap'
     | 'rebuild'
+    | 'pref-set'
     | 'config-save'
     | 'config-clear'
     | 'openrouter-save'
@@ -35,6 +38,15 @@ export type SyncOplogPayload = {
   token?: string
   encryptionKey?: string
   apiKey?: string
+  prefKey?: string
+  prefValue?: unknown
+}
+
+const NOTHING_APPLIED = {
+  entitiesApplied: 0,
+  snippetsCreated: 0,
+  snippetsUpdated: 0,
+  snippetsDeleted: 0,
 }
 
 export default (async (based, payload) => {
@@ -123,25 +135,26 @@ export default (async (based, payload) => {
     await verifyCloudConnection(config)
     saveStoredCloudAuth(syncDir, config)
 
-    const boot = await bootstrapOplogFromBased(based, syncDir)
-    const cloud = await syncWithCloud({ syncDir, config, fullPull: true })
-    const result = await reconcileOplogIntoBased(based, syncDir, {
-      rebuild: false,
+    const { boot, cloud, applied } = await syncAndApply(based, {
+      syncDir,
+      config,
+      fullPull: true,
     })
-    const { files, totalBytes } = readAllOplogFiles(syncDir)
+    const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
     return {
       enabled: true,
       deviceId,
       syncDir,
-      cloudUrl: cloud.url,
+      cloudUrl: cloud?.url ?? null,
       hasEncryptionKey: Boolean(encryptionKey),
       hasOpenRouterKey,
-      lastPulledSeq: cloud.latestSeq,
+      lastPulledSeq: getCloudSyncStatusMeta(syncDir).lastPulledSeq,
       cloud,
       ...boot,
-      ...result,
+      ...NOTHING_APPLIED,
+      ...applied,
       files,
-      totalOps: result.opCount,
+      totalOps: ops.length,
       totalBytes,
     }
   }
@@ -165,6 +178,37 @@ export default (async (based, payload) => {
 
   const cloudConfig = await getCloudConfig(based, syncDir)
 
+  if (action === 'pref-set') {
+    const prefKey = payload?.prefKey?.trim() ?? ''
+    if (!prefKey) throw new Error('prefKey is required')
+    appendLocalOps(
+      [
+        {
+          ...makeOpBase(),
+          op: 'pref.set',
+          key: prefKey,
+          value: payload?.prefValue ?? null,
+        },
+      ],
+      syncDir,
+    )
+    const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
+    const meta = getCloudSyncStatusMeta(syncDir)
+    return {
+      enabled: true,
+      deviceId,
+      syncDir,
+      cloudUrl: cloudConfig?.url ?? null,
+      hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
+      hasOpenRouterKey,
+      lastPulledSeq: meta.lastPulledSeq,
+      prefs: reduceOps(ops).prefs,
+      files,
+      totalOps: ops.length,
+      totalBytes,
+    }
+  }
+
   if (action === 'status') {
     const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
     const meta = getCloudSyncStatusMeta(syncDir)
@@ -176,6 +220,7 @@ export default (async (based, payload) => {
       hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
       hasOpenRouterKey,
       lastPulledSeq: meta.lastPulledSeq,
+      prefs: reduceOps(ops).prefs,
       files,
       totalOps: ops.length,
       totalBytes,
@@ -202,13 +247,13 @@ export default (async (based, payload) => {
   }
 
   if (action === 'rebuild') {
-    const cloud = cloudConfig
-      ? await syncWithCloud({ syncDir, config: cloudConfig, fullPull: true })
-      : null
-    const result = await reconcileOplogIntoBased(based, syncDir, {
+    const { cloud, applied } = await syncAndApply(based, {
+      syncDir,
+      config: cloudConfig,
+      fullPull: true,
       rebuild: true,
     })
-    const { files, totalBytes } = readAllOplogFiles(syncDir)
+    const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
     const meta = getCloudSyncStatusMeta(syncDir)
     return {
       enabled: true,
@@ -217,25 +262,24 @@ export default (async (based, payload) => {
       cloudUrl: cloudConfig?.url ?? null,
       hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
       hasOpenRouterKey,
-      lastPulledSeq: cloud?.latestSeq ?? meta.lastPulledSeq,
+      lastPulledSeq: meta.lastPulledSeq,
       cloud,
-      ...result,
+      ...NOTHING_APPLIED,
+      ...applied,
       files,
-      totalOps: result.opCount,
+      totalOps: ops.length,
       totalBytes,
     }
   }
 
-  const boot = await bootstrapOplogFromBased(based, syncDir)
-  const cloud = cloudConfig
-    ? await syncWithCloud({ syncDir, config: cloudConfig })
-    : null
-  const result =
-    !cloud || cloud.pulled > 0
-      ? await reconcileOplogIntoBased(based, syncDir, { rebuild: false })
-      : null
+  const {
+    boot,
+    cloud,
+    applied: result,
+  } = await syncAndApply(based, { syncDir, config: cloudConfig })
   const { files, ops, totalBytes } = readAllOplogFiles(syncDir)
   const meta = getCloudSyncStatusMeta(syncDir)
+
   return {
     enabled: true,
     deviceId,
@@ -243,18 +287,15 @@ export default (async (based, payload) => {
     cloudUrl: cloudConfig?.url ?? null,
     hasEncryptionKey: Boolean(cloudConfig?.encryptionKey),
     hasOpenRouterKey,
-    lastPulledSeq: cloud?.latestSeq ?? meta.lastPulledSeq,
+    lastPulledSeq: meta.lastPulledSeq,
+    prefs: reduceOps(ops).prefs,
     cloud,
     ...boot,
-    ...(result ?? {
-      opCount: ops.length,
-      entitiesApplied: 0,
-      snippetsCreated: 0,
-      snippetsUpdated: 0,
-      snippetsDeleted: 0,
-    }),
+    ...NOTHING_APPLIED,
+    opCount: ops.length,
+    ...result,
     files,
-    totalOps: result ? result.opCount : ops.length,
+    totalOps: ops.length,
     totalBytes,
   }
 }) satisfies BasedFunction<SyncOplogPayload | undefined>

@@ -8,7 +8,7 @@ import {
   type ThreadStatus,
 } from '../../packages/core/entities.js'
 import type { BrainOp } from '../../packages/core/oplog.js'
-import { embedSnippetInBackground } from '../embeddings.js'
+import { embedSnippetsInBackground } from '../embeddings.js'
 import { appendLocalOps, makeOpBase, resolveSyncDir } from '../oplog-io.js'
 import {
   resolveEntityId,
@@ -331,7 +331,7 @@ export default (async (based, payload) => {
   }
 
   if (payload.body !== undefined) {
-    embedSnippetInBackground(based, payload.id, payload.body)
+    embedSnippetsInBackground(based, [{ id: payload.id, body: payload.body }])
   }
 
   return { id: payload.id, unassigned }
