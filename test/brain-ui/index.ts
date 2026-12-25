@@ -932,4 +932,76 @@ export default (async (based, t) => {
       }
     },
   )
+
+  await t.test(
+    'typing on the Projects tab filters the cards, Enter opens the top match, and other text still finds snippets',
+    async () => {
+      const p5 = await based.browser.open(url)
+      try {
+        await p5.waitFor('BrainApp')
+        await p5.click('ClusterTabs button', 'Projects')
+        await p5.waitFor('EntityPickerView', `NewProj ${run}`)
+
+        await p5.type('SearchBar input', `NewProj ${run}`)
+        await p5.until(
+          ({ select }) =>
+            select('EntityPickerView [data-directory-index]').length === 1,
+          'one project card left',
+        )
+        await p5.press('SearchBar input', 'Enter')
+        await p5.waitFor('BrainApp button', 'All Projects')
+        const opened = await p5.exec(
+          ({ select }, name: string) => ({
+            picker: select('EntityPickerView').length,
+            heading: select('BrainApp header span', name).length,
+          }),
+          `NewProj ${run}`,
+        )
+        t.equal(opened.picker, 0)
+        t.ok(opened.heading >= 1)
+
+        await p5.click('BrainApp button', 'All Projects')
+        await p5.type('SearchBar input', `${run} Raise`)
+        await p5.waitFor('SnippetRow', `${run} Raise pricing`)
+      } finally {
+        await p5.close()
+      }
+    },
+  )
+
+  await t.test(
+    'without a connection the app says Disconnected instead of spinning or showing empty lists',
+    async () => {
+      const p6 = await based.browser.open(url)
+      try {
+        await p6.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: `window.WebSocket = class {
+            readyState = 0
+            addEventListener() {}
+            removeEventListener() {}
+            send() {}
+            close() {}
+          }`,
+        })
+        await p6.goto(url)
+        await p6.waitFor('BrainApp footer', 'Disconnected')
+        await p6.click('ClusterTabs button', 'Projects')
+        await p6.waitFor('EntityPickerView', 'Disconnected')
+        const state = await p6.exec(({ window, select }) => {
+          window.dispatchEvent(new Event('focus'))
+          const sync = select('button[aria-label="Sync"]')[0]
+          return {
+            disabled: (sync as HTMLButtonElement).disabled,
+            spinning: sync.innerHTML.includes('sb-spin'),
+            text: select('EntityPickerView')[0].textContent ?? '',
+          }
+        })
+        t.equal(state.disabled, true)
+        t.equal(state.spinning, false)
+        t.ok(!state.text.includes('No projects'))
+      } finally {
+        await p6.close()
+      }
+    },
+  )
 }) satisfies BasedTestFunction

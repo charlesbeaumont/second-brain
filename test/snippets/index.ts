@@ -1,5 +1,20 @@
 import type { BasedTestFunction } from '@based'
 import { BasedClient } from '@based/sdk/client'
+import { networkInterfaces, tmpdir } from 'node:os'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import { localClientOpts } from '../../apps/web/connection.js'
+import authorize from '../../functions/authorize/index.js'
+import { backupOplogOncePerDay } from '../../functions/backup.js'
+import { isThisMac } from '../../functions/this-mac.js'
 import { scoreSuggestedTags } from '../../functions/suggest-tags/index.js'
 
 export default (async (based, t) => {
@@ -549,6 +564,88 @@ export default (async (based, t) => {
       const shortRes = await based.call('suggest-tags', { body: 'hi' })
       t.deepEqual(shortRes.suggestions, [])
       t.equal(shortRes.neighborCount, 0)
+    },
+  )
+
+  await t.test(
+    'the client connects to the host that served the page, not the address baked at boot',
+    async () => {
+      const page = { protocol: 'http:', host: '127.0.0.1:1234' }
+      t.equal(
+        localClientOpts({ url: 'ws://192.168.2.35:1234' }, page).url,
+        'ws://127.0.0.1:1234',
+      )
+      const deployed = { org: 'o', project: 'p', env: 'main' }
+      t.deepEqual(localClientOpts(deployed, page), deployed)
+    },
+  )
+
+  await t.test(
+    'only this Mac gets through authorize, even with a based token',
+    async () => {
+      const own = Object.values(networkInterfaces())
+        .flatMap((a) => a ?? [])
+        .map((a) => a.address)
+      for (const ip of [
+        '127.0.0.1',
+        '::1',
+        '0000:0000:0000:0000:0000:ffff:7f00:0001',
+        ...own,
+      ]) {
+        t.equal(isThisMac(ip), true)
+      }
+      for (const ip of [
+        '203.0.113.7',
+        '2001:db8::7',
+        '::ffff:203.0.113.7',
+        '',
+      ]) {
+        t.equal(isThisMac(ip), false)
+      }
+
+      const from = (ip: string, type?: string) =>
+        authorize(
+          based as never,
+          { session: { ip, authState: { type } } } as never,
+          'snippets',
+          undefined,
+        )
+      t.equal(await from('127.0.0.1'), true)
+      t.equal(await from('203.0.113.7'), false)
+      t.equal(await from('203.0.113.7', 'based'), false)
+    },
+  )
+
+  await t.test(
+    'daily backup copies the log once per day and keeps 14 days',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'sb backup '))
+      try {
+        const sync = join(root, 'sync')
+        const backups = join(root, 'Application Support', 'backups')
+        mkdirSync(join(sync, 'events'), { recursive: true })
+        writeFileSync(join(sync, 'events', 'mac.jsonl'), 'line')
+        mkdirSync(join(backups, 'pre-upgrade-1'), { recursive: true })
+
+        for (let day = 1; day <= 20; day++) {
+          const now = new Date(2026, 0, day, 12)
+          t.equal(backupOplogOncePerDay(sync, backups, now), true)
+          t.equal(backupOplogOncePerDay(sync, backups, now), false)
+        }
+        const daily = readdirSync(backups).filter((n) => n.startsWith('daily-'))
+        t.equal(daily.length, 14)
+        t.ok(!existsSync(join(backups, 'daily-2026-01-06')))
+        t.ok(existsSync(join(backups, 'pre-upgrade-1')))
+        t.equal(
+          readFileSync(
+            join(backups, 'daily-2026-01-20', 'events', 'mac.jsonl'),
+            'utf8',
+          ),
+          'line',
+        )
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
     },
   )
 }) satisfies BasedTestFunction

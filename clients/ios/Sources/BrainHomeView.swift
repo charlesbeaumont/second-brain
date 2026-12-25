@@ -222,6 +222,8 @@ struct BrainHomeView: View {
           .autocorrectionDisabled()
           .font(.system(size: 15))
           .foregroundStyle(theme.fg)
+          .submitLabel(.search)
+          .onSubmit { model.openTopDirectoryMatch() }
         if !model.searchText.isEmpty {
           Button {
             model.searchText = ""

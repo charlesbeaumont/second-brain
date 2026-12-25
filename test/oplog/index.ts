@@ -4,12 +4,13 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BasedTestFunction } from '@based'
 import {
-  compactCloudLog,
+  syncAndApply,
   syncWithCloud,
   verifyCloudConnection,
 } from '../../functions/cloud-sync.js'
@@ -19,9 +20,13 @@ import {
   encryptOpPayload,
   generateEncryptionKey,
 } from '../../functions/crypto.js'
-import { getDeviceId, shardFilename } from '../../functions/oplog-io.js'
 import {
-  compactBrainStateToOps,
+  appendLocalOps,
+  getDeviceId,
+  shardFilename,
+} from '../../functions/oplog-io.js'
+import { withSyncLock } from '../../functions/sync-lock.js'
+import {
   deviceIdFromFilename,
   parseJsonlOps,
   reduceOps,
@@ -29,7 +34,10 @@ import {
   type BrainOp,
 } from '../../packages/core/oplog.js'
 
-const makeMockCloudflareD1Fetch = (validToken: string) => {
+const makeMockCloudflareD1Fetch = (
+  validToken: string,
+  limits = { payloadChars: Infinity, postBytes: Infinity },
+) => {
   type Row = {
     seq: number
     id: string
@@ -104,53 +112,18 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as {
         ops: Array<Omit<Row, 'seq'>>
       }
+      if (Buffer.byteLength(String(init?.body)) > limits.postBytes) {
+        return new Response('Payload too large', { status: 413 })
+      }
+      if (body.ops.some((op) => op.payload.length > limits.payloadChars)) {
+        return new Response('Invalid op entry', { status: 400 })
+      }
       let inserted = 0
       for (const op of body.ops ?? []) {
         if (insert(op)) inserted++
       }
       return new Response(
         JSON.stringify({ latestSeq: latestSeqOf(), inserted }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      )
-    }
-
-    if (method === 'POST' && url.pathname === '/compact') {
-      const body = JSON.parse(String(init?.body ?? '{}')) as {
-        beforeSeq: number
-        ops: Array<Omit<Row, 'seq'>>
-        force?: boolean
-      }
-      if (!body.force) {
-        const lagging = Array.from(devices.entries())
-          .filter(([, meta]) => meta.lastSeq < body.beforeSeq)
-          .map(([dev, meta]) => ({ dev, ...meta }))
-        if (lagging.length > 0) {
-          return new Response(
-            JSON.stringify({
-              error: 'Devices behind watermark',
-              laggingDevices: lagging,
-            }),
-            { status: 409, headers: { 'content-type': 'application/json' } },
-          )
-        }
-      }
-      const kept = rows.filter((r) => r.seq > body.beforeSeq)
-      const removed = rows.length - kept.length
-      rows.length = 0
-      for (const r of kept) rows.push(r)
-      let inserted = 0
-      for (const op of body.ops ?? []) {
-        if (insert(op)) inserted++
-      }
-      return new Response(
-        JSON.stringify({
-          ok: true,
-          compactedBeforeSeq: body.beforeSeq,
-          removed,
-          inserted,
-          latestSeq: latestSeqOf(),
-          opCount: rows.length,
-        }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }
@@ -609,202 +582,311 @@ export default (async (based, t) => {
     },
   )
 
+  const withDevices = async (
+    run: (h: {
+      dirs: string[]
+      as: (dev: string) => void
+      write: (dir: string, uuid: string, body: string, ts?: number) => void
+      bodies: (dir: string) => Record<string, string>
+    }) => Promise<void>,
+  ) => {
+    const prevDev = process.env.SECOND_BRAIN_DEVICE_ID
+    const dirs = ['a', 'b', 'c'].map((n) =>
+      mkdtempSync(join(tmpdir(), `sb-sync-${n}-`)),
+    )
+    const as = (dev: string) => {
+      process.env.SECOND_BRAIN_DEVICE_ID = dev
+    }
+    const readOps = (dir: string) =>
+      readdirSync(join(dir, 'events')).flatMap((f) =>
+        parseJsonlOps(
+          readFileSync(join(dir, 'events', f), 'utf8'),
+          deviceIdFromFilename(f),
+        ),
+      )
+    try {
+      await run({
+        dirs,
+        as,
+        write: (dir, uuid, body, ts = Date.now()) => {
+          appendLocalOps(
+            [
+              {
+                id: uuid,
+                ts,
+                dev: getDeviceId(dir),
+                op: 'snippet.create',
+                uuid,
+                body,
+                kind: 'thought',
+                createdAt: ts,
+              },
+            ],
+            dir,
+          )
+        },
+        bodies: (dir) =>
+          Object.fromEntries(
+            reduceOps(readOps(dir)).snippets.map((s) => [s.uuid, s.body]),
+          ),
+      })
+    } finally {
+      if (prevDev === undefined) delete process.env.SECOND_BRAIN_DEVICE_ID
+      else process.env.SECOND_BRAIN_DEVICE_ID = prevDev
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const config = { url: 'https://sync.example.workers.dev', token: 'tok' }
+
+  await t.test('pref.set syncs settings between devices', async () => {
+    await withDevices(async ({ dirs, as }) => {
+      const { fetchImpl } = makeMockCloudflareD1Fetch('tok')
+      as('mac-a')
+      const theme = { mode: 'system', lightName: 'Washi Bengara' }
+      const saved = await based.call('sync-oplog', {
+        action: 'pref-set',
+        syncDir: dirs[0],
+        prefKey: 'theme',
+        prefValue: theme,
+      })
+      t.deepEqual(saved.prefs?.theme, theme)
+      await syncWithCloud({ syncDir: dirs[0]!, config, fetchImpl })
+      as('mac-b')
+      await syncWithCloud({ syncDir: dirs[1]!, config, fetchImpl })
+      const status = await based.call('sync-oplog', {
+        action: 'status',
+        syncDir: dirs[1],
+      })
+      t.deepEqual(status.prefs?.theme, theme)
+    })
+  })
+
   await t.test(
-    'Batch 5: pref.set syncs settings, compactBrainStateToOps preserves exact state, and POST /compact enforces device watermarks',
+    'a note pushed by another device between pull and push is picked up on the next sync',
     async () => {
-      const rawOps: BrainOp[] = [
-        {
-          id: 'c1',
-          ts: 1000,
-          dev: 'mac-a',
-          op: 'entity.upsert',
-          entityType: 'project',
-          slug: 'atlas',
-          name: 'Atlas Old',
-        },
-        {
-          id: 'c2',
-          ts: 2000,
-          dev: 'mac-a',
-          op: 'entity.upsert',
-          entityType: 'project',
-          slug: 'atlas',
-          name: 'Atlas Final',
-          scope: 'personal',
-        },
-        {
-          id: 'c3',
-          ts: 3000,
-          dev: 'mac-a',
-          op: 'snippet.create',
-          uuid: 'u-live',
-          body: 'v1',
-          kind: 'thought',
-          createdAt: 3000,
-        },
-        {
-          id: 'c4',
-          ts: 4000,
-          dev: 'mac-a',
-          op: 'snippet.setBody',
-          uuid: 'u-live',
-          body: 'v2 final',
-        },
-        {
-          id: 'c5',
-          ts: 4500,
-          dev: 'mac-a',
-          op: 'snippet.addTag',
-          uuid: 'u-live',
-          entityType: 'project',
-          slug: 'atlas',
-        },
-        {
-          id: 'c6',
-          ts: 5000,
-          dev: 'mac-a',
-          op: 'snippet.create',
-          uuid: 'u-del',
-          body: 'ephemeral',
-          kind: 'thought',
-          createdAt: 5000,
-        },
-        {
-          id: 'c7',
-          ts: 5500,
-          dev: 'mac-a',
-          op: 'snippet.delete',
-          uuid: 'u-del',
-        },
-        {
-          id: 'c8',
-          ts: 6000,
-          dev: 'mac-a',
-          op: 'pref.set',
-          key: 'theme',
-          value: {
-            mode: 'system',
-            lightName: 'Washi Bengara',
-            darkName: 'Kanagawa Wave',
-          },
-        },
-      ]
+      await withDevices(async ({ dirs, as, write, bodies }) => {
+        const mock = makeMockCloudflareD1Fetch('tok')
+        as('phone')
+        write(dirs[1]!, 'phone-note', 'from phone')
+        as('mac')
+        write(dirs[0]!, 'mac-note', 'from mac')
 
-      const before = reduceOps(rawOps)
-      const compactedOps = compactBrainStateToOps(before, 7000, 'mac-a')
-      t.equal(compactedOps.length, 3) // 1 entity + 1 live snippet + 1 pref (down from 8 ops!)
-
-      const roundTripped = parseJsonlOps(
-        compactedOps.map(serializeOp).join('\n'),
-        'mac-a',
-      )
-      const after = reduceOps(roundTripped)
-      t.equal(after.entities.length, 1)
-      t.equal(after.entities[0]?.name, 'Atlas Final')
-      t.equal(after.entities[0]?.scope, 'personal')
-      t.equal(after.snippets.length, 1)
-      t.equal(after.snippets[0]?.body, 'v2 final')
-      t.equal(after.snippets[0]?.tags[0]?.[1], 'atlas')
-      t.equal(
-        (after.prefs.theme as { lightName?: string })?.lightName,
-        'Washi Bengara',
-      )
-
-      // End-to-end watermark-guarded compaction over mock D1
-      const dirA = mkdtempSync(join(tmpdir(), 'sb-compact-a-'))
-      const dirB = mkdtempSync(join(tmpdir(), 'sb-compact-b-'))
-      const prevDev = process.env.SECOND_BRAIN_DEVICE_ID
-      try {
-        const mockD1 = makeMockCloudflareD1Fetch('compact-tok')
-        const cfg = {
-          url: 'https://sync.example.workers.dev',
-          token: 'compact-tok',
+        let raced = false
+        const racing: typeof fetch = async (input, init) => {
+          if (init?.method === 'POST' && !raced) {
+            raced = true
+            as('phone')
+            await syncWithCloud({
+              syncDir: dirs[1]!,
+              config,
+              fetchImpl: mock.fetchImpl,
+            })
+            as('mac')
+          }
+          return mock.fetchImpl(input, init)
         }
-
-        // Write pref via sync-oplog pref-set on device A and push
-        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-a'
-        const prefRes = await based.call('sync-oplog', {
-          action: 'pref-set',
-          syncDir: dirA,
-          prefKey: 'theme',
-          prefValue: {
-            mode: 'system',
-            lightName: 'Kyoto Matcha',
-            darkName: 'Tokyo Night',
-          },
+        await syncWithCloud({ syncDir: dirs[0]!, config, fetchImpl: racing })
+        t.equal(raced, true)
+        await syncWithCloud({
+          syncDir: dirs[0]!,
+          config,
+          fetchImpl: mock.fetchImpl,
         })
-        t.equal(
-          (prefRes.prefs?.theme as { lightName?: string })?.lightName,
-          'Kyoto Matcha',
+        t.equal(bodies(dirs[0]!)['phone-note'], 'from phone')
+      })
+    },
+  )
+
+  await t.test(
+    'syncing never rewrites cloud history, so a late offline edit reaches every device',
+    async () => {
+      await withDevices(async ({ dirs, as, write, bodies }) => {
+        const mock = makeMockCloudflareD1Fetch('tok')
+        const [mac, phone, fresh] = dirs as [string, string, string]
+        const paths = new Set<string>()
+        const fetchImpl: typeof fetch = async (input, init) => {
+          paths.add(new URL(String(input)).pathname)
+          return mock.fetchImpl(input, init)
+        }
+        const sync = async (dev: string, dir: string) => {
+          as(dev)
+          await syncAndApply(based, { syncDir: dir, config, fetchImpl })
+        }
+        const start = Date.now() - 100_000
+        as('mac')
+        write(mac, 'shared', 'original', start)
+        await sync('mac', mac)
+        await sync('phone', phone)
+
+        as('phone')
+        appendLocalOps(
+          [
+            {
+              id: 'offline-edit',
+              ts: start + 1000,
+              dev: 'phone',
+              op: 'snippet.setBody',
+              uuid: 'shared',
+              body: 'edited offline',
+            },
+          ],
+          phone,
         )
-        await syncWithCloud({
-          syncDir: dirA,
-          config: cfg,
-          fetchImpl: mockD1.fetchImpl,
-        })
-
-        // Device B pulls seq 1 (records watermark at seq 1)
-        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-b'
-        await syncWithCloud({
-          syncDir: dirB,
-          config: cfg,
-          fetchImpl: mockD1.fetchImpl,
-        })
-
-        // Device A writes a second op (advances D1 to seq 2 while device B is still at seq 1)
-        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-a'
-        await based.call('sync-oplog', {
-          action: 'pref-set',
-          syncDir: dirA,
-          prefKey: 'theme',
-          prefValue: {
-            mode: 'system',
-            lightName: 'Washi Bengara',
-            darkName: 'Kanagawa Wave',
-          },
-        })
-        await syncWithCloud({
-          syncDir: dirA,
-          config: cfg,
-          fetchImpl: mockD1.fetchImpl,
-        })
-
-        // Compact WITHOUT force must fail 409 because mac-b is still behind watermark
-        let blocked = false
-        try {
-          await compactCloudLog({
-            syncDir: dirA,
-            config: cfg,
-            fetchImpl: mockD1.fetchImpl,
-          })
-        } catch (err) {
-          blocked = err instanceof Error && err.message.includes('409')
+        as('mac')
+        for (let i = 0; i < 300; i++) {
+          appendLocalOps(
+            [
+              {
+                id: `kind-${i}`,
+                ts: start + 2000 + i,
+                dev: 'mac',
+                op: 'snippet.setKind',
+                uuid: 'shared',
+                kind: i % 2 ? 'thought' : 'decision',
+              },
+            ],
+            mac,
+          )
         }
-        t.equal(blocked, true)
+        await sync('mac', mac)
+        await sync('mac', mac)
+        await sync('phone', phone)
+        await sync('mac', mac)
+        await sync('fresh', fresh)
 
-        // Once mac-b catches up, compaction succeeds and shrinks D1 to 1 op!
-        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-b'
+        t.deepEqual([...paths], ['/ops'])
+        for (const dir of dirs) t.equal(bodies(dir).shared, 'edited offline')
+      })
+    },
+  )
+
+  await t.test(
+    'large notes are split into accepted batches and one refused note does not hold back the rest',
+    async () => {
+      await withDevices(async ({ dirs, as, write }) => {
+        const mock = makeMockCloudflareD1Fetch('tok', {
+          payloadChars: 64 * 1024,
+          postBytes: 256 * 1024,
+        })
+        as('mac')
+        const dir = dirs[0]!
+        for (let i = 0; i < 10; i++) write(dir, `big-${i}`, 'x'.repeat(30_000))
+        write(dir, 'huge', 'y'.repeat(70_000))
+        write(dir, 'after', 'small')
+        const sync = () =>
+          syncWithCloud({ syncDir: dir, config, fetchImpl: mock.fetchImpl })
+        const first = await sync()
+        t.equal(first.pushed, 11)
+        t.equal(first.tooLarge, 1)
+        t.ok(mock.rows.some((r) => r.id === 'after'))
+        t.ok(!mock.rows.some((r) => r.id === 'huge'))
+        const second = await sync()
+        t.equal(second.pushed, 0)
+        t.equal(second.tooLarge, 1)
+      })
+    },
+  )
+
+  await t.test(
+    'notes pulled before a crash or a failed push still reach the database',
+    async () => {
+      await withDevices(async ({ dirs, as, write }) => {
+        const mock = makeMockCloudflareD1Fetch('tok')
+        const [mac, phone] = dirs as [string, string]
+        const inDb = async (uuid: string) =>
+          Boolean(await based.db.query('snippet', { uuid }).include('id').get())
+        const pushFromPhone = async (uuid: string) => {
+          as('phone')
+          write(phone, uuid, uuid)
+          await syncWithCloud({
+            syncDir: phone,
+            config,
+            fetchImpl: mock.fetchImpl,
+          })
+          as('mac')
+        }
+
+        await pushFromPhone('crash-note')
         await syncWithCloud({
-          syncDir: dirB,
-          config: cfg,
-          fetchImpl: mockD1.fetchImpl,
+          syncDir: mac,
+          config,
+          fetchImpl: mock.fetchImpl,
         })
+        t.equal(await inDb('crash-note'), false)
+        await syncAndApply(based, {
+          syncDir: mac,
+          config,
+          fetchImpl: mock.fetchImpl,
+        })
+        t.equal(await inDb('crash-note'), true)
+        t.ok(!existsSync(join(mac, 'pending-apply')))
 
-        process.env.SECOND_BRAIN_DEVICE_ID = 'mac-a'
-        const compacted = await compactCloudLog({
-          syncDir: dirA,
-          config: cfg,
-          fetchImpl: mockD1.fetchImpl,
+        await pushFromPhone('failed-push-note')
+        write(mac, 'unpushed', 'unpushed')
+        let failed = ''
+        await syncAndApply(based, {
+          syncDir: mac,
+          config,
+          fetchImpl: async (input, init) =>
+            init?.method === 'POST'
+              ? new Response('down', { status: 503 })
+              : mock.fetchImpl(input, init),
+        }).catch((err: Error) => {
+          failed = err.message
         })
-        t.equal(compacted.ok, true)
-        t.equal(compacted.opCount, 1)
-        t.equal(compacted.removed, 2)
-      } finally {
-        if (prevDev === undefined) delete process.env.SECOND_BRAIN_DEVICE_ID
-        else process.env.SECOND_BRAIN_DEVICE_ID = prevDev
-        rmSync(dirA, { recursive: true, force: true })
-        rmSync(dirB, { recursive: true, force: true })
-      }
+        t.ok(failed.includes('503'))
+        t.equal(await inDb('failed-push-note'), true)
+      })
+    },
+  )
+
+  await t.test(
+    'a server that never answers ends in a timeout and releases the lock',
+    async () => {
+      await withDevices(async ({ dirs }) => {
+        const dir = dirs[0]!
+        const hang: typeof fetch = (_input, init) =>
+          new Promise((_resolve, reject) => {
+            init!.signal!.addEventListener('abort', () =>
+              reject(init!.signal!.reason),
+            )
+          })
+        let message = ''
+        await withSyncLock(dir, () =>
+          syncWithCloud({
+            syncDir: dir,
+            config,
+            fetchImpl: hang,
+            timeoutMs: 50,
+          }),
+        ).catch((err: Error) => {
+          message = err.message
+        })
+        t.equal(message, 'Cloud sync timed out')
+        t.equal(await withSyncLock(dir, async () => 'free', 0), 'free')
+      })
+    },
+  )
+
+  await t.test(
+    'syncs on one folder run one at a time and a dead lock is taken over',
+    async () => {
+      await withDevices(async ({ dirs }) => {
+        const dir = dirs[0]!
+        let running = 0
+        let peak = 0
+        const job = async () => {
+          peak = Math.max(peak, ++running)
+          await new Promise((r) => setTimeout(r, 20))
+          running--
+        }
+        await Promise.all([1, 2, 3].map(() => withSyncLock(dir, job)))
+        t.equal(peak, 1)
+
+        writeFileSync(join(dir, 'sync.lock'), '999999')
+        t.equal(await withSyncLock(dir, async () => 'taken', 500), 'taken')
+      })
     },
   )
 }) satisfies BasedTestFunction

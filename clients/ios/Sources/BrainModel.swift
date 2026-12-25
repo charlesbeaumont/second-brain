@@ -238,11 +238,11 @@ final class BrainModel {
     do {
       let storeRef = store
       // Detach from SwiftUI .refreshable gesture task so releasing pull-to-refresh never aborts the request
-      _ = try await Task.detached(priority: .userInitiated) {
+      let outcome = try await Task.detached(priority: .userInitiated) {
         try await storeRef.syncWithCloud(fullPull: fullPull)
       }.value
       hasPendingPush = false
-      lastError = nil
+      lastError = outcome.tooLarge > 0 ? "\(outcome.tooLarge) too large to sync" : nil
       reloadLocal()
     } catch is CancellationError {
       return
@@ -326,17 +326,36 @@ final class BrainModel {
   }
 
   var showingDirectory: Bool {
-    activeTab.entityType != nil && selectedEntity == nil && searchText.trimmingCharacters(in: .whitespaces).isEmpty
+    guard activeTab.entityType != nil, selectedEntity == nil else { return false }
+    return directoryQuery.isEmpty || !directoryEntities().isEmpty
+  }
+
+  private var directoryQuery: String {
+    searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 
   func directoryEntities() -> [BrainEntity] {
     guard let type = activeTab.entityType else { return [] }
-    return entities.filter { $0.type == type }
+    let q = directoryQuery
+    return entities.filter {
+      $0.type == type && (q.isEmpty || $0.name.lowercased().contains(q) || $0.slug.contains(q))
+    }
+  }
+
+  func openTopDirectoryMatch() {
+    guard showingDirectory, !directoryQuery.isEmpty,
+          let top = directorySections().first?.items.first else { return }
+    openEntity(top)
+  }
+
+  func openEntity(_ entity: BrainEntity) {
+    selectedEntity = entity
+    searchText = ""
   }
 
   func directorySections() -> [EntitySection] {
     guard let type = activeTab.entityType else { return [] }
-    let all = entities.filter { $0.type == type }
+    let all = directoryEntities()
     let active = all.filter { !$0.isArchived }
     let archived = all.filter(\.isArchived)
     var sections: [EntitySection] = []

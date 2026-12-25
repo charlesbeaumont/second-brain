@@ -23,6 +23,7 @@ const formatShortDate = (ts: number): string => {
 
 export type EntityPickerViewProps = {
   type: EntityType
+  emptyLabel: string | null
   items: DirectoryItem[]
   focusedIndex: number
   gridRef: RefObject<HTMLDivElement | null>
@@ -34,6 +35,7 @@ export type EntityPickerViewProps = {
 
 export const EntityPickerView = ({
   type,
+  emptyLabel,
   items,
   focusedIndex,
   gridRef,
@@ -280,7 +282,7 @@ export const EntityPickerView = ({
             fontSize: 13,
           }}
         >
-          No matching {PLURAL_LABEL[type].toLowerCase()}.
+          {emptyLabel ?? `No ${PLURAL_LABEL[type].toLowerCase()} yet.`}
         </div>
       ) : (
         <>
