@@ -1,5 +1,6 @@
 import {
   findPresetByName,
+  parseThemeJson,
   THEME_PRESETS,
   themeToCssVars,
   type ThemeConfig,
@@ -17,30 +18,45 @@ const defaultPreference = (): ThemePreference => ({
   darkName: 'Ember Dark',
 })
 
+// The iPhone syncs a fixed theme by preset name only
+const parseFixedTheme = (raw: object): ThemeConfig | null => {
+  try {
+    return parseThemeJson(JSON.stringify(raw))
+  } catch {
+    const { name } = raw as { name?: unknown }
+    return typeof name === 'string' ? (findPresetByName(name) ?? null) : null
+  }
+}
+
+export const parseThemePreference = (raw: unknown): ThemePreference | null => {
+  if (!raw || typeof raw !== 'object') return null
+  const parsed = raw as Partial<ThemePreference>
+  if (
+    parsed.mode === 'fixed' &&
+    parsed.theme &&
+    typeof parsed.theme === 'object'
+  ) {
+    const theme = parseFixedTheme(parsed.theme)
+    return theme ? { mode: 'fixed', theme } : null
+  }
+  if (parsed.mode === 'system') {
+    return {
+      mode: 'system',
+      lightName:
+        typeof parsed.lightName === 'string' ? parsed.lightName : 'Ember Light',
+      darkName:
+        typeof parsed.darkName === 'string' ? parsed.darkName : 'Ember Dark',
+    }
+  }
+  return null
+}
+
 export const loadThemePreference = (): ThemePreference => {
   if (typeof window === 'undefined') return defaultPreference()
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return defaultPreference()
-    const parsed = JSON.parse(raw) as Partial<ThemePreference>
-    if (
-      parsed.mode === 'fixed' &&
-      parsed.theme &&
-      typeof parsed.theme === 'object'
-    ) {
-      return { mode: 'fixed', theme: parsed.theme as ThemeConfig }
-    }
-    if (parsed.mode === 'system') {
-      return {
-        mode: 'system',
-        lightName:
-          typeof parsed.lightName === 'string'
-            ? parsed.lightName
-            : 'Ember Light',
-        darkName:
-          typeof parsed.darkName === 'string' ? parsed.darkName : 'Ember Dark',
-      }
-    }
+    return parseThemePreference(JSON.parse(raw)) ?? defaultPreference()
   } catch {
     // ignore corrupt storage
   }

@@ -14,6 +14,9 @@
     "mcp": "node clients/mcp/dist/server.mjs",
     "mcp:http": "node clients/mcp/dist/server.mjs --http",
     "mcp:test": "node scripts/test-mcp.mjs",
+    "plugin:build": "node scripts/build-plugin.mjs",
+    "plugin:dev": "node scripts/build-plugin.mjs none && claude --plugin-dir tmp/plugin-build/second-brain",
+    "plugin:install": "node scripts/build-plugin.mjs && open -R \"$(ls -t dist/*.plugin | head -1)\"",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -1,6 +1,45 @@
 import AppIntents
+import BackgroundTasks
 import SwiftUI
 import UIKit
+
+enum BackgroundSyncScheduler {
+  static let taskIdentifier = "com.charlesbeaumont.second-brain.sync"
+
+  static func register() {
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: nil) { task in
+      guard let refreshTask = task as? BGAppRefreshTask else {
+        task.setTaskCompleted(success: false)
+        return
+      }
+      scheduleNext()
+      let syncJob = Task.detached(priority: .utility) {
+        let store = SyncStore()
+        guard store.isConfigured else { return true }
+        do {
+          _ = try await store.syncWithCloud()
+          return true
+        } catch {
+          return false
+        }
+      }
+      refreshTask.expirationHandler = {
+        syncJob.cancel()
+      }
+      nonisolated(unsafe) let bgTask = refreshTask
+      Task {
+        let ok = await syncJob.value
+        bgTask.setTaskCompleted(success: ok)
+      }
+    }
+  }
+
+  static func scheduleNext() {
+    let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+    request.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
+    try? BGTaskScheduler.shared.submit(request)
+  }
+}
 
 @Observable
 @MainActor
@@ -47,6 +86,14 @@ struct SecondBrainShortcuts: AppShortcutsProvider {
 final class AppDelegate: NSObject, UIApplicationDelegate {
   func application(
     _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    BackgroundSyncScheduler.register()
+    return true
+  }
+
+  func application(
+    _ application: UIApplication,
     configurationForConnecting connectingSceneSession: UISceneSession,
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
@@ -63,6 +110,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+  func sceneDidEnterBackground(_ scene: UIScene) {
+    BackgroundSyncScheduler.scheduleNext()
+  }
+
   func windowScene(
     _ windowScene: UIWindowScene,
     performActionFor shortcutItem: UIApplicationShortcutItem,
