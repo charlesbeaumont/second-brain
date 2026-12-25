@@ -26,6 +26,7 @@ import type {
   ThreadStatus,
 } from '../../packages/core/entities.js'
 import { CapturePopover, type DraftTag } from './CapturePopover.js'
+import { useOffline, withSyncTimeout } from './connection.js'
 import { ClusterTabs, SearchBar } from './FilterHeader.js'
 import { EntityPickerView } from './EntityPickerView.js'
 import { ManagePopover } from './ManagePopover.js'
@@ -162,6 +163,7 @@ const isEditableElement = (target: EventTarget | null): boolean => {
 
 export const BrainApp = () => {
   const client = useClient()
+  const offline = useOffline()
   const { data } = useQuery((based) => ({
     snippets: based.query('snippets'),
     entities: based.query('entities'),
@@ -261,16 +263,19 @@ export const BrainApp = () => {
   }
 
   const triggerSync = (force: boolean) => {
-    if (syncingRef.current) return
+    if (syncingRef.current || !client.connected) return
     const nowMs = Date.now()
     if (!force && nowMs - lastFocusSyncRef.current < 5_000) return
     lastFocusSyncRef.current = nowMs
     syncingRef.current = true
     setSyncing(true)
-    void client
-      .call('sync-oplog', { action: 'sync' })
+    void withSyncTimeout(client.call('sync-oplog', { action: 'sync' }))
       .then((res) => {
-        setSyncError(null)
+        const tooLarge =
+          'cloud' in res && res.cloud && 'tooLarge' in res.cloud
+            ? res.cloud.tooLarge
+            : 0
+        setSyncError(tooLarge > 0 ? `${tooLarge} too large to sync` : null)
         applySyncedPrefs(
           'prefs' in res
             ? (res.prefs as Record<string, unknown> | undefined)
@@ -489,17 +494,17 @@ export const BrainApp = () => {
       ? clusterMode
       : null
 
+  const directoryItems =
+    entityMode !== null
+      ? buildEntityDirectory(allEntities, snippets, entityMode, searchQuery)
+      : []
+
   const showDirectory =
     entityMode !== null &&
     selectedEntity === null &&
     !showExpandedAll &&
     pinnedTags.length === 0 &&
-    searchQuery.length === 0
-
-  const directoryItems =
-    entityMode !== null
-      ? buildEntityDirectory(allEntities, snippets, entityMode, searchQuery)
-      : []
+    (searchQuery.length === 0 || directoryItems.length > 0)
 
   const retainedIdSet = new Set(retainedIds)
 
@@ -565,12 +570,9 @@ export const BrainApp = () => {
         retainedIdSet,
       )
 
-  const orderedVisibleIds: number[] = []
-  for (const group of clusters) {
-    for (const item of group.items) {
-      if (!orderedVisibleIds.includes(item.id)) orderedVisibleIds.push(item.id)
-    }
-  }
+  const orderedVisibleIds = [
+    ...new Set(clusters.flatMap((group) => group.items.map((i) => i.id))),
+  ]
 
   const pinTag = (tag: EntityTag) => {
     setPinnedTags((prev) =>
@@ -1096,16 +1098,21 @@ export const BrainApp = () => {
       ]
     : pinnedTags
 
-  const footerStatus =
-    showDirectory && entityMode
-      ? `${directoryItems.length} ${PLURAL_ENTITY[entityMode].toLowerCase()}`
-      : semanticLoading
-        ? `${filtered.length} exact · searching semantically...`
-        : semanticExtraSnippets.length > 0
-          ? `${filtered.length + semanticExtraSnippets.length} matches (${semanticExtraSnippets.length} semantic)`
-          : applyDateWindow && dateSlice.remainingCount > 0
-            ? `Showing ${dateSlice.visible.length} of ${filtered.length} snippets (past ${daysVisible}d)`
-            : `${filtered.length} snippet${filtered.length === 1 ? '' : 's'}`
+  const loadingLabel = data ? null : offline ? 'Disconnected' : 'Loading...'
+
+  const footerStatus = offline
+    ? 'Disconnected'
+    : loadingLabel
+      ? loadingLabel
+      : showDirectory && entityMode
+        ? `${directoryItems.length} ${PLURAL_ENTITY[entityMode].toLowerCase()}`
+        : semanticLoading
+          ? `${filtered.length} exact · searching semantically...`
+          : semanticExtraSnippets.length > 0
+            ? `${filtered.length + semanticExtraSnippets.length} matches (${semanticExtraSnippets.length} semantic)`
+            : applyDateWindow && dateSlice.remainingCount > 0
+              ? `Showing ${dateSlice.visible.length} of ${filtered.length} snippets (past ${daysVisible}d)`
+              : `${filtered.length} snippet${filtered.length === 1 ? '' : 's'}`
 
   return (
     <div
@@ -1150,7 +1157,10 @@ export const BrainApp = () => {
             rawQuery={rawQuery}
             pinnedTags={pinnedTags}
             allEntities={allEntities}
-            onQueryChange={setRawQuery}
+            onQueryChange={(query) => {
+              setRawQuery(query)
+              setFocusedDirectoryIndex(0)
+            }}
             onPinTag={pinTag}
             onUnpinTag={unpinTag}
             onClearAll={() => {
@@ -1235,6 +1245,7 @@ export const BrainApp = () => {
         {showDirectory && entityMode ? (
           <EntityPickerView
             type={entityMode}
+            emptyLabel={loadingLabel}
             items={directoryItems}
             focusedIndex={Math.min(
               Math.max(focusedDirectoryIndex, 0),
@@ -1380,11 +1391,13 @@ export const BrainApp = () => {
                   fontSize: 13,
                 }}
               >
-                {semanticLoading
-                  ? 'Searching semantically...'
-                  : applyDateWindow && dateSlice.remainingCount > 0
-                    ? 'No snippets in this date range.'
-                    : 'No snippets match this view.'}
+                {loadingLabel
+                  ? loadingLabel
+                  : semanticLoading
+                    ? 'Searching semantically...'
+                    : applyDateWindow && dateSlice.remainingCount > 0
+                      ? 'No snippets in this date range.'
+                      : 'No snippets match this view.'}
               </div>
             ) : (
               clusters.map((group) => (
@@ -1606,8 +1619,10 @@ export const BrainApp = () => {
               type="button"
               tabIndex={-1}
               aria-label="Sync"
-              title={syncing ? 'Syncing...' : 'Sync now'}
-              disabled={syncing}
+              title={
+                offline ? 'Disconnected' : syncing ? 'Syncing...' : 'Sync now'
+              }
+              disabled={syncing || offline}
               onClick={() => triggerSync(true)}
               style={{
                 display: 'inline-flex',
@@ -1618,7 +1633,8 @@ export const BrainApp = () => {
                 borderRadius: 7,
                 border: 'none',
                 background: 'transparent',
-                color: syncing ? 'var(--accent)' : 'var(--fg-secondary)',
+                color:
+                  syncing && !offline ? 'var(--accent)' : 'var(--fg-secondary)',
                 cursor: syncing ? 'default' : 'pointer',
                 '&:hover': {
                   background: 'var(--surface-hover)',
@@ -1630,7 +1646,7 @@ export const BrainApp = () => {
                 size={14}
                 strokeWidth={1.75}
                 style={
-                  syncing
+                  syncing && !offline
                     ? { animation: 'sb-spin 0.9s linear infinite' }
                     : undefined
                 }
@@ -1719,16 +1735,17 @@ export const BrainApp = () => {
               .finally(() => setBackfilling(false))
           }}
           syncStatus={syncStatus}
-          syncing={syncing}
+          syncing={syncing && !offline}
           syncError={syncError}
           onSyncNow={() => triggerSync(true)}
           onFullRepair={() => {
-            if (syncingRef.current) return
+            if (syncingRef.current || !client.connected) return
             syncingRef.current = true
             setSyncing(true)
             setSyncError(null)
-            void client
-              .call('sync-oplog', { action: 'rebuild' })
+            void withSyncTimeout(
+              client.call('sync-oplog', { action: 'rebuild' }),
+            )
               .then((res) =>
                 setSyncStatus({
                   enabled: res.enabled,
@@ -1752,15 +1769,16 @@ export const BrainApp = () => {
           onSaveCloudConfig={(url, token, encryptionKey) => {
             setSyncing(true)
             setSyncError(null)
-            void client
-              .call('sync-oplog', {
+            void withSyncTimeout(
+              client.call('sync-oplog', {
                 action: 'config-save',
                 url,
                 token,
                 ...(encryptionKey?.trim()
                   ? { encryptionKey: encryptionKey.trim() }
                   : {}),
-              })
+              }),
+            )
               .then((res) =>
                 setSyncStatus({
                   enabled: res.enabled,

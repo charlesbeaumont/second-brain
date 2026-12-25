@@ -32,6 +32,12 @@
     </style>
   </head>
   <body>
-    Starting Second Brain…
+    <span id="status">Starting Second Brain…</span>
+    <script>
+      setTimeout(() => {
+        document.getElementById('status').textContent =
+          'Still starting. Try Restart Background Helper in the menu bar.'
+      }, 20000)
+    </script>
   </body>
 </html>

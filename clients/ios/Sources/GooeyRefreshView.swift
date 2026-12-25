@@ -95,15 +95,18 @@ private enum RefreshPhase: Equatable {
 }
 
 /// Top-pinned Twin Mind split-orb pull-to-refresh ScrollView.
+/// Renders the orb behind the scrolling list and clipped beneath the navigation bar.
 struct GooeyRefreshScrollView<Content: View>: View {
   let accent: Color
+  let bg: Color
   let isRefreshing: Bool
   let onRefresh: () async -> Void
   @ViewBuilder let content: () -> Content
 
-  private let threshold: CGFloat = 104
+  private let revealStart: CGFloat = 24
+  private let threshold: CGFloat = 118
   private let restHeight: CGFloat = 64
-  private let closeDeadband: CGFloat = 0.22
+  private let closeDeadband: CGFloat = 0.30
   private let easePower: Double = 1.6
 
   @State private var pullDistance: CGFloat = 0
@@ -112,11 +115,12 @@ struct GooeyRefreshScrollView<Content: View>: View {
   @State private var snapPop: CGFloat = 1.0
 
   private var isVisible: Bool {
-    phase == .refreshing || ((phase == .pulling || phase == .snapped) && pullDistance > 3)
+    phase == .refreshing || ((phase == .pulling || phase == .snapped) && pullDistance > revealStart)
   }
 
   private var rawProgress: CGFloat {
-    min(max(pullDistance / threshold, 0), 1.0)
+    let span = max(1, threshold - revealStart)
+    return min(max((pullDistance - revealStart) / span, 0), 1.0)
   }
 
   private var closeProgress: CGFloat {
@@ -126,11 +130,33 @@ struct GooeyRefreshScrollView<Content: View>: View {
 
   private var orbOpacity: Double {
     if phase == .refreshing { return 1.0 }
-    return Double(min(max((pullDistance - 4) / 22, 0), 1))
+    return Double(min(max((pullDistance - revealStart) / 32, 0), 1))
   }
 
   var body: some View {
     ZStack(alignment: .top) {
+      // Layer 0 (behind list & clipped beneath header bar)
+      if isVisible {
+        let closed = phase == .snapped || phase == .refreshing
+        let zoneHeight = phase == .refreshing ? restHeight : max(restHeight, pullDistance)
+
+        TwinMindRefreshOrb(
+          closeProgress: closeProgress,
+          closed: closed,
+          orbColor: accent,
+          arrowReveal: closed ? 1.0 : 0.0,
+          spinDegrees: phase == .refreshing ? spinDegrees : -35,
+          popScale: snapPop
+        )
+        .opacity(orbOpacity)
+        .frame(maxWidth: .infinity)
+        .frame(height: zoneHeight)
+        .offset(y: phase == .refreshing ? 0 : min(0, pullDistance - restHeight) * 0.5)
+        .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.16), value: closed)
+      }
+
+      // Layer 1 (list glides cleanly over the orb, revealing it from behind only on pull-down)
       ScrollView {
         VStack(spacing: 0) {
           if phase == .refreshing {
@@ -139,6 +165,8 @@ struct GooeyRefreshScrollView<Content: View>: View {
               .transition(.opacity)
           }
           content()
+            .frame(maxWidth: .infinity)
+            .background(bg)
         }
       }
       .onScrollGeometryChange(for: CGFloat.self) { geo in
@@ -147,7 +175,7 @@ struct GooeyRefreshScrollView<Content: View>: View {
         pullDistance = newPull
         switch phase {
         case .idle:
-          if newPull > 3 && !isRefreshing {
+          if newPull > revealStart && !isRefreshing {
             phase = .pulling
           }
         case .pulling:
@@ -175,27 +203,8 @@ struct GooeyRefreshScrollView<Content: View>: View {
           triggerRefresh()
         }
       }
-
-      if isVisible {
-        let closed = phase == .snapped || phase == .refreshing
-        let zoneHeight = phase == .refreshing ? restHeight : max(restHeight, pullDistance)
-
-        TwinMindRefreshOrb(
-          closeProgress: closeProgress,
-          closed: closed,
-          orbColor: accent,
-          arrowReveal: closed ? 1.0 : 0.0,
-          spinDegrees: phase == .refreshing ? spinDegrees : -35,
-          popScale: snapPop
-        )
-        .opacity(orbOpacity)
-        .frame(maxWidth: .infinity)
-        .frame(height: zoneHeight)
-        .offset(y: phase == .refreshing ? 0 : min(0, pullDistance - restHeight) * 0.5)
-        .allowsHitTesting(false)
-        .animation(.easeOut(duration: 0.16), value: closed)
-      }
     }
+    .clipped()
     .animation(.spring(response: 0.30, dampingFraction: 0.84), value: phase)
   }
 

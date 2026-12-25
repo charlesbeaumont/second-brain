@@ -18,5 +18,9 @@ sleep 1
 rm -rf "$DATA_DIR/db"
 ditto "$LATEST" "$DATA_DIR/db"
 
+# Tells the next sync to apply the whole log, so notes newer than the backup come back
+mkdir -p "$DATA_DIR/sync"
+touch "$DATA_DIR/sync/pending-apply"
+
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/${LABEL}.plist"
 echo "Rollback complete."

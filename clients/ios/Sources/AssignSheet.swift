@@ -4,6 +4,7 @@ struct AssignSheet: View {
   @Bindable var model: BrainModel
   let theme: BrainTheme
   let snippetId: String
+  var onClose: (() -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @State private var draftBody = ""
@@ -11,6 +12,11 @@ struct AssignSheet: View {
   @State private var query = ""
   @State private var createType: EntityType = .project
   @State private var frozenEntityIds: [String] = []
+  @State private var suggestions: [LocalTagSuggestion] = []
+
+  private func closePanel() {
+    if let onClose { onClose() } else { dismiss() }
+  }
 
   private var snippet: BrainSnippet? {
     model.snippets.first { $0.uuid == snippetId }
@@ -68,6 +74,36 @@ struct AssignSheet: View {
             }
 
             Section("Labels") {
+              let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+              let visibleSuggestions = trimmedQuery.isEmpty
+                ? suggestions.filter { !snippet.tags.contains($0.entity.tagRef) }
+                : []
+              if !visibleSuggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                  HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                      .font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(theme.fgDim)
+                    ForEach(visibleSuggestions) { sug in
+                      let tone = theme.chipColors(for: sug.entity.type)
+                      Button {
+                        model.toggleTag(snippet, entity: sug.entity)
+                      } label: {
+                        Text("+ \(sug.entity.name)")
+                          .font(.system(size: 12, weight: .medium))
+                          .foregroundStyle(tone.fg)
+                          .padding(.horizontal, 9)
+                          .padding(.vertical, 4)
+                          .background(tone.bg, in: Capsule())
+                      }
+                      .buttonStyle(.plain)
+                    }
+                  }
+                  .padding(.vertical, 2)
+                }
+                .listRowBackground(theme.surface)
+              }
+
               ForEach(matchingEntities(for: snippet)) { entity in
                 let checked = snippet.tags.contains(entity.tagRef)
                 let tone = theme.chipColors(for: entity.type)
@@ -122,10 +158,21 @@ struct AssignSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItemGroup(placement: .cancellationAction) {
+            if onClose != nil {
+              Button {
+                saveAndFlush(snippet)
+                closePanel()
+              } label: {
+                Image(systemName: "chevron.left")
+                  .font(.system(size: 16, weight: .semibold))
+                  .foregroundStyle(theme.fgSecondary)
+              }
+              .accessibilityLabel("Back")
+            }
             if snippet.isArchived {
               Button(role: .destructive) {
                 model.deleteSnippet(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "trash")
                   .foregroundStyle(.red)
@@ -134,7 +181,7 @@ struct AssignSheet: View {
 
               Button {
                 model.toggleArchive(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "arrow.uturn.backward")
                   .foregroundStyle(theme.fgSecondary)
@@ -143,7 +190,7 @@ struct AssignSheet: View {
             } else {
               Button {
                 model.toggleArchive(snippet)
-                dismiss()
+                closePanel()
               } label: {
                 Image(systemName: "archivebox")
                   .foregroundStyle(theme.fgSecondary)
@@ -154,7 +201,7 @@ struct AssignSheet: View {
           ToolbarItem(placement: .confirmationAction) {
             Button("Done") {
               saveAndFlush(snippet)
-              dismiss()
+              closePanel()
             }
             .fontWeight(.semibold)
           }
@@ -181,6 +228,9 @@ struct AssignSheet: View {
               }
               .map(\.id)
           }
+        }
+        .task(id: snippet.uuid) {
+          suggestions = await model.suggestTags(for: snippet)
         }
         .onDisappear {
           if let current = self.snippet {

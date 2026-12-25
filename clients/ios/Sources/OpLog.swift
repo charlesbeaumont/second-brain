@@ -78,7 +78,7 @@ func slugify(_ input: String) -> String {
   return out
 }
 
-private func shortHexId(chars: Int = 8) -> String {
+private func shortHexId(chars: Int = 16) -> String {
   String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(chars))
 }
 
@@ -129,7 +129,7 @@ struct BrainOp: Codable, Sendable {
     archivedAt: Double? = nil
   ) -> BrainOp {
     BrainOp(
-      id: shortHexId(chars: 8),
+      id: shortHexId(),
       ts: ts,
       dev: dev,
       op: "entity.upsert",
@@ -151,7 +151,7 @@ struct BrainOp: Codable, Sendable {
     valueJson: String
   ) -> BrainOp {
     BrainOp(
-      id: shortHexId(chars: 8),
+      id: shortHexId(),
       ts: ts,
       dev: dev,
       op: "pref.set",
@@ -186,11 +186,11 @@ struct BrainOp: Codable, Sendable {
   }
 
   static func snippetSetBody(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, body: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.setBody", uuid: uuid, body: body)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.setBody", uuid: uuid, body: body)
   }
 
   static func snippetSetKind(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, kind: SnippetKind) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.setKind", uuid: uuid, kind: kind)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.setKind", uuid: uuid, kind: kind)
   }
 
   static func snippetSetStatus(
@@ -201,7 +201,7 @@ struct BrainOp: Codable, Sendable {
     resolvedAt: Double? = nil
   ) -> BrainOp {
     BrainOp(
-      id: shortHexId(chars: 8),
+      id: shortHexId(),
       ts: ts,
       dev: dev,
       op: "snippet.setStatus",
@@ -212,23 +212,23 @@ struct BrainOp: Codable, Sendable {
   }
 
   static func snippetAddTag(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, tag: TagRef) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.addTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.addTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
   }
 
   static func snippetRemoveTag(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, tag: TagRef) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.removeTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.removeTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
   }
 
   static func snippetArchive(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.archive", uuid: uuid, archivedAt: ts)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.archive", uuid: uuid, archivedAt: ts)
   }
 
   static func snippetUnarchive(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.unarchive", uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.unarchive", uuid: uuid)
   }
 
   static func snippetDelete(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.delete", uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.delete", uuid: uuid)
   }
 }
 

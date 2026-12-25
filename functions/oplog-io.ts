@@ -79,12 +79,15 @@ export const shardFilename = (deviceId: string, ts = Date.now()): string => {
   return `${deviceId}-${yyyy}-${mm}.jsonl`
 }
 
-export const shortId = (bytes = 4): string => randomBytes(bytes).toString('hex')
+const OP_ID_BYTES = 8
+
+export const shortId = (bytes = OP_ID_BYTES): string =>
+  randomBytes(bytes).toString('hex')
 
 export const makeOpBase = (
   ts = Date.now(),
 ): { id: string; ts: number; dev: string } => ({
-  id: shortId(4),
+  id: shortId(),
   ts,
   dev: getDeviceId(),
 })
@@ -189,7 +192,7 @@ export const bootstrapOplogFromBased = async (
   let assignedUuids = 0
   const baseTs = Date.now()
   const dev = getDeviceId(syncDir)
-  const opBase = (ts: number, id = shortId(4)) => ({ id, ts, dev })
+  const opBase = (ts: number, id = shortId()) => ({ id, ts, dev })
 
   for (const p of people) {
     if (loggedEntities.has(`person:${p.slug}`)) continue
