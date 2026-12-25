@@ -1,4 +1,8 @@
 import type { BasedTestFunction } from '@based'
+import {
+  parseThemePreference,
+  resolveActiveTheme,
+} from '../../apps/web/theme-store.js'
 
 export default (async (based, t) => {
   const run = `ui${Date.now()}`
@@ -1001,6 +1005,53 @@ export default (async (based, t) => {
         t.ok(!state.text.includes('No projects'))
       } finally {
         await p6.close()
+      }
+    },
+  )
+
+  await t.test(
+    'a theme synced from the iPhone by name, or a broken one, never blanks the app',
+    async () => {
+      t.equal(
+        resolveActiveTheme(
+          parseThemePreference({
+            mode: 'fixed',
+            theme: { name: 'Linear Dark' },
+          })!,
+          false,
+        ).chips.person.startsWith('#'),
+        true,
+      )
+      t.equal(
+        parseThemePreference({ mode: 'fixed', theme: { name: 'Unknown' } }),
+        null,
+      )
+
+      const p7 = await based.browser.open(url)
+      try {
+        for (const [name, appearance] of [
+          ['Linear Dark', 'dark'],
+          ['Unknown', null],
+        ] as const) {
+          await p7.exec(({ window }, themeName: string) => {
+            window.localStorage.setItem(
+              'second-brain:theme:v1',
+              JSON.stringify({ mode: 'fixed', theme: { name: themeName } }),
+            )
+          }, name)
+          await p7.goto(url)
+          await p7.waitFor('SnippetRow', `${run} Raise pricing`)
+          if (appearance) {
+            await p7.until(
+              ({ window }) =>
+                window.document.documentElement.dataset.theme === 'dark',
+              'named theme applied',
+            )
+          }
+        }
+      } finally {
+        await p7.exec(({ window }) => window.localStorage.clear())
+        await p7.close()
       }
     },
   )

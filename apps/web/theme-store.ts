@@ -1,5 +1,6 @@
 import {
   findPresetByName,
+  parseThemeJson,
   THEME_PRESETS,
   themeToCssVars,
   type ThemeConfig,
@@ -17,6 +18,16 @@ const defaultPreference = (): ThemePreference => ({
   darkName: 'Ember Dark',
 })
 
+// The iPhone syncs a fixed theme by preset name only
+const parseFixedTheme = (raw: object): ThemeConfig | null => {
+  try {
+    return parseThemeJson(JSON.stringify(raw))
+  } catch {
+    const { name } = raw as { name?: unknown }
+    return typeof name === 'string' ? (findPresetByName(name) ?? null) : null
+  }
+}
+
 export const parseThemePreference = (raw: unknown): ThemePreference | null => {
   if (!raw || typeof raw !== 'object') return null
   const parsed = raw as Partial<ThemePreference>
@@ -25,7 +36,8 @@ export const parseThemePreference = (raw: unknown): ThemePreference | null => {
     parsed.theme &&
     typeof parsed.theme === 'object'
   ) {
-    return { mode: 'fixed', theme: parsed.theme as ThemeConfig }
+    const theme = parseFixedTheme(parsed.theme)
+    return theme ? { mode: 'fixed', theme } : null
   }
   if (parsed.mode === 'system') {
     return {
