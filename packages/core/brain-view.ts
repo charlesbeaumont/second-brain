@@ -366,8 +366,11 @@ export const buildEntityDirectory = (
   }
 
   const typedEntities = allEntities.filter((e) => e.type === type)
-  const ranked = rawQuery.trim()
-    ? rankEntities(typedEntities, rawQuery)
+  const q = normalize(rawQuery)
+  const ranked = q
+    ? rankEntities(typedEntities, rawQuery).filter(
+        (e) => normalize(e.name).includes(q) || normalize(e.slug).includes(q),
+      )
     : typedEntities
 
   const items: DirectoryItem[] = ranked.map((entity) => ({

@@ -1,6 +1,6 @@
 # ADR-0017: Data Model Stability, Additive Migrations, and Op-Log Compaction
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0019
 - **Date:** 2026-04-19
 - **Deciders:** Charles Beaumont
 

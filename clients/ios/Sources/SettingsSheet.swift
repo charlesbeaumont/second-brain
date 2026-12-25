@@ -6,7 +6,7 @@ private enum AppIconChoice: String, CaseIterable, Identifiable {
   case kon = "AppIconKon"
 
   var id: String { rawValue }
-  var title: String { self == .washi ? "Washi" : "Kon" }
+  var title: String { self == .washi ? "Washi" : "Sapphire" }
   var previewAsset: String { self == .washi ? "IconPreviewWashi" : "IconPreviewKon" }
   var alternateName: String? { self == .washi ? nil : rawValue }
 }
