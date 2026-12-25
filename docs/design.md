@@ -30,9 +30,10 @@ All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come
 4. **Views (`1`–`6`, single-row horizontally scrollable on narrow viewports):**
    - `1` **Inbox**: Unassigned captures waiting for labels.
    - `2` **Date** (default landing view): Grouped by **calendar week** (`This week`, `Last week`, `Week of ...`), showing the **past 30 days** initially with a `Load more (+2 months)` button (searching spans all history).
-   - `3` **People** / `4` **Projects** / `5` **Topics**: Shows a scannable entity picker grid first (filtered live by search, `Enter` drills into top match) with a `Show all snippets` toggle and sticky section headers.
+   - `3` **People** / `4` **Projects** / `5` **Topics**: Shows a scannable entity picker grid first (filtered live by name, `Enter` drills into top match; text that matches no name searches snippets instead) with a `Show all snippets` toggle and sticky section headers.
    - `6` **Threads**: `Active threads` first, then `Resolved`.
 5. **Keyboard precedence, zero hover jump, & multi-toggle tagging (`l`):**
    - Hovering/focusing a row never mounts extra chips (zero height jump); existing chips stay right-aligned.
    - `j`/`k`/`↑`/`↓` takes precedence over a stationary mouse pointer and scrolls the focused row smoothly into view with sticky-header clearance (`scrollMarginTop`).
    - Pressing `l` opens a mixed-entity checklist popover where typing + `Enter` toggles tags on/off while staying open until `Esc`. Clicking an existing right-aligned chip opens the quick Move / + Add / Remove / Filter popover.
+6. **Honest connection state:** Without a connection to the helper, the footer and empty lists say `Disconnected` and the Sync button is disabled. A spinner only runs while a sync is actually in progress.

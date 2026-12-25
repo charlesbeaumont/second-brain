@@ -1,5 +1,21 @@
 import type { BasedTestFunction } from '@based'
 import { BasedClient } from '@based/sdk/client'
+import { networkInterfaces, tmpdir } from 'node:os'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import { localClientOpts } from '../../apps/web/connection.js'
+import authorize from '../../functions/authorize/index.js'
+import { backupOplogOncePerDay } from '../../functions/backup.js'
+import { isThisMac } from '../../functions/this-mac.js'
+import { scoreSuggestedTags } from '../../functions/suggest-tags/index.js'
 
 export default (async (based, t) => {
   const run = `r${Date.now()}`
@@ -195,6 +211,47 @@ export default (async (based, t) => {
       await based.call('delete-snippet', { id: created.id })
       const gone = await based.db.query('snippet', created.id).get()
       t.equal(gone, null)
+
+      // archive-exclusive deletes the entity, archives exclusive snippets, and keeps shared snippets active
+      const doomedTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `DoomedTopic ${run}`,
+      })
+      const keepTopic = await based.call('upsert-entity', {
+        type: 'topic',
+        name: `KeepTopic ${run}`,
+      })
+      const exclusiveSnippet = await based.call('capture-snippet', {
+        body: `${run} Only tagged with DoomedTopic`,
+        topics: [doomedTopic.id],
+      })
+      const sharedSnippet = await based.call('capture-snippet', {
+        body: `${run} Tagged with DoomedTopic and KeepTopic`,
+        topics: [doomedTopic.id, keepTopic.id],
+      })
+
+      const delRes = await based.call('delete-entity', {
+        type: 'topic',
+        id: doomedTopic.id,
+        mode: 'archive-exclusive',
+      })
+      t.equal(delRes.archivedCount, 1)
+
+      const exclAfter = await t.until(
+        based.db
+          .query('snippet', exclusiveSnippet.id)
+          .include('archivedAt', 'unassigned'),
+        (n) => typeof n?.archivedAt === 'number' && n.archivedAt > 0,
+      )
+      t.equal(exclAfter.unassigned, true)
+
+      const sharedAfter = await based.db
+        .query('snippet', sharedSnippet.id)
+        .include('archivedAt', 'unassigned', 'topics.id')
+        .get()
+      t.equal(Boolean(sharedAfter?.archivedAt), false)
+      t.equal(sharedAfter?.unassigned, false)
+      t.equal(sharedAfter?.topics.length, 1)
     },
   )
 
@@ -345,6 +402,250 @@ export default (async (based, t) => {
       t.equal(res.available, true)
       t.ok(res.results.some((r) => r.id === idA && r.score > 0.9))
       t.ok(!res.results.some((r) => r.id === idB))
+    },
+  )
+
+  await t.test(
+    'batch capture links existing entities and leaves unknown names unresolved in the Inbox',
+    async () => {
+      const person = await based.call('upsert-entity', {
+        type: 'person',
+        name: `Batch Ada ${run}`,
+      })
+      const unknownName = `Batch Nobody ${run}`
+
+      const { results } = await based.call('capture-snippets', {
+        items: [
+          { body: `${run} batch one`, kind: 'decision', people: [person.slug] },
+          { body: `${run} batch two`, people: [unknownName] },
+          { body: `${run} batch three` },
+        ],
+      })
+
+      t.equal(results.length, 3)
+      t.equal(results[0]!.unassigned, false)
+      t.equal(results[0]!.unresolved.length, 0)
+      t.equal(results[1]!.unassigned, true)
+      t.equal(results[1]!.unresolved[0]!.ref, unknownName)
+      t.equal(results[1]!.unresolved[0]!.type, 'person')
+      t.equal(results[2]!.unassigned, true)
+
+      const created = await t.until(
+        based.db.query('snippet', results[0]!.id).include('kind', 'people.id'),
+      )
+      t.equal(created.kind, 'decision')
+      t.equal(created.people[0]?.id, person.id)
+
+      const ghost = await based.db
+        .query('person', { slug: `batch-nobody-${run}` })
+        .include('id')
+        .get()
+      t.equal(ghost, null)
+    },
+  )
+
+  await t.test(
+    'batch capture creates a missing entity only when createMissing is set',
+    async () => {
+      const name = `Batch Project ${run}`
+      const { results } = await based.call('capture-snippets', {
+        items: [{ body: `${run} batch create`, projects: [name] }],
+        createMissing: true,
+      })
+
+      t.equal(results[0]!.unassigned, false)
+      t.equal(results[0]!.unresolved.length, 0)
+      const project = await t.until(
+        based.db
+          .query('project', { slug: `batch-project-${run}` })
+          .include('name'),
+      )
+      t.equal(project.name, name)
+    },
+  )
+
+  await t.test(
+    'batch capture retries return the same ids as duplicates',
+    async () => {
+      const items = [
+        { body: `${run} retry a`, requestId: `retry-a-${run}` },
+        { body: `${run} retry b`, requestId: `retry-b-${run}` },
+        { body: `${run} retry a again`, requestId: `retry-a-${run}` },
+      ]
+      const first = await based.call('capture-snippets', { items })
+      t.equal(first.results[0]!.duplicate, false)
+      t.equal(first.results[1]!.duplicate, false)
+      t.equal(first.results[2]!.duplicate, true)
+      t.equal(first.results[2]!.id, first.results[0]!.id)
+
+      const retry = await based.call('capture-snippets', { items })
+      for (let i = 0; i < items.length; i++) {
+        t.equal(retry.results[i]!.duplicate, true)
+        t.equal(retry.results[i]!.id, first.results[i]!.id)
+      }
+    },
+  )
+
+  await t.test(
+    'a retried capture still reports labels that remain unplaced',
+    async () => {
+      const unknownName = `Retry Nobody ${run}`
+      const items = [
+        {
+          body: `${run} retry unplaced`,
+          people: [unknownName],
+          requestId: `retry-unplaced-${run}`,
+        },
+      ]
+      const first = await based.call('capture-snippets', { items })
+      t.equal(first.results[0]!.unresolved[0]!.ref, unknownName)
+
+      const retry = await based.call('capture-snippets', { items })
+      t.equal(retry.results[0]!.duplicate, true)
+      t.equal(retry.results[0]!.unassigned, true)
+      t.equal(retry.results[0]!.unresolved[0]!.ref, unknownName)
+      t.equal(retry.results[0]!.unresolved[0]!.type, 'person')
+    },
+  )
+
+  await t.test(
+    'Batch 6: local semantic decision model scores k-NN vector neighbors and direct mentions without any chat LLM',
+    async () => {
+      const entities = [
+        {
+          key: 'person:nora',
+          type: 'person' as const,
+          id: 1,
+          name: 'Nora de Vries',
+          slug: 'nora',
+        },
+        {
+          key: 'project:atlas',
+          type: 'project' as const,
+          id: 2,
+          name: 'Atlas',
+          slug: 'atlas',
+        },
+        {
+          key: 'topic:pricing',
+          type: 'topic' as const,
+          id: 3,
+          name: 'Pricing',
+          slug: 'pricing',
+        },
+      ]
+
+      const scored = scoreSuggestedTags({
+        body: 'Sync with Nora on quarterly renewal numbers',
+        entities,
+        neighbors: [
+          { similarity: 0.84, tagKeys: ['project:atlas', 'topic:pricing'] },
+          { similarity: 0.78, tagKeys: ['project:atlas'] },
+          { similarity: 0.31, tagKeys: ['topic:pricing'] },
+        ],
+        excludeKeys: new Set<string>(),
+      })
+      t.deepEqual(
+        scored.map((s) => `${s.type}:${s.slug}`),
+        ['project:atlas', 'topic:pricing', 'person:nora'],
+      )
+
+      const excluded = scoreSuggestedTags({
+        body: 'Sync with Nora on Atlas',
+        entities,
+        neighbors: [{ similarity: 0.85, tagKeys: ['project:atlas'] }],
+        excludeKeys: new Set(['project:atlas']),
+      })
+      t.deepEqual(
+        excluded.map((s) => `${s.type}:${s.slug}`),
+        ['person:nora'],
+      )
+
+      const shortRes = await based.call('suggest-tags', { body: 'hi' })
+      t.deepEqual(shortRes.suggestions, [])
+      t.equal(shortRes.neighborCount, 0)
+    },
+  )
+
+  await t.test(
+    'the client connects to the host that served the page, not the address baked at boot',
+    async () => {
+      const page = { protocol: 'http:', host: '127.0.0.1:1234' }
+      t.equal(
+        localClientOpts({ url: 'ws://192.168.2.35:1234' }, page).url,
+        'ws://127.0.0.1:1234',
+      )
+      const deployed = { org: 'o', project: 'p', env: 'main' }
+      t.deepEqual(localClientOpts(deployed, page), deployed)
+    },
+  )
+
+  await t.test(
+    'only this Mac gets through authorize, even with a based token',
+    async () => {
+      const own = Object.values(networkInterfaces())
+        .flatMap((a) => a ?? [])
+        .map((a) => a.address)
+      for (const ip of [
+        '127.0.0.1',
+        '::1',
+        '0000:0000:0000:0000:0000:ffff:7f00:0001',
+        ...own,
+      ]) {
+        t.equal(isThisMac(ip), true)
+      }
+      for (const ip of [
+        '203.0.113.7',
+        '2001:db8::7',
+        '::ffff:203.0.113.7',
+        '',
+      ]) {
+        t.equal(isThisMac(ip), false)
+      }
+
+      const from = (ip: string, type?: string) =>
+        authorize(
+          based as never,
+          { session: { ip, authState: { type } } } as never,
+          'snippets',
+          undefined,
+        )
+      t.equal(await from('127.0.0.1'), true)
+      t.equal(await from('203.0.113.7'), false)
+      t.equal(await from('203.0.113.7', 'based'), false)
+    },
+  )
+
+  await t.test(
+    'daily backup copies the log once per day and keeps 14 days',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'sb backup '))
+      try {
+        const sync = join(root, 'sync')
+        const backups = join(root, 'Application Support', 'backups')
+        mkdirSync(join(sync, 'events'), { recursive: true })
+        writeFileSync(join(sync, 'events', 'mac.jsonl'), 'line')
+        mkdirSync(join(backups, 'pre-upgrade-1'), { recursive: true })
+
+        for (let day = 1; day <= 20; day++) {
+          const now = new Date(2026, 0, day, 12)
+          t.equal(backupOplogOncePerDay(sync, backups, now), true)
+          t.equal(backupOplogOncePerDay(sync, backups, now), false)
+        }
+        const daily = readdirSync(backups).filter((n) => n.startsWith('daily-'))
+        t.equal(daily.length, 14)
+        t.ok(!existsSync(join(backups, 'daily-2026-01-06')))
+        t.ok(existsSync(join(backups, 'pre-upgrade-1')))
+        t.equal(
+          readFileSync(
+            join(backups, 'daily-2026-01-20', 'events', 'mac.jsonl'),
+            'utf8',
+          ),
+          'line',
+        )
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
     },
   )
 }) satisfies BasedTestFunction

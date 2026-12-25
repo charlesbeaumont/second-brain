@@ -19,7 +19,7 @@ export type BrainSnapshot = {
 }
 
 export type AppViewPayload = {
-  view: 'search' | 'context' | 'captured' | 'entities' | 'updated'
+  view: 'search' | 'context' | 'captured' | 'assign' | 'entities' | 'updated'
   title: string
   subtitle?: string
   query?: string
@@ -65,6 +65,10 @@ export const fetchBrainSnapshot = async (opts?: {
       body: string
       kind: string | null
       status: string | null
+      archivedAt?: number | null
+      people: Array<{ id: number }>
+      projects: Array<{ id: number }>
+      topics: Array<{ id: number }>
     }>,
   ) => boolean
   expectEntities?: Array<{ type: EntityType; id: number }>
@@ -121,6 +125,7 @@ export const fetchBrainSnapshot = async (opts?: {
     kind: (s.kind ?? 'thought') as SnippetKind,
     status: (s.status ?? 'open') as ThreadStatus,
     resolvedAt: s.resolvedAt ?? null,
+    archivedAt: s.archivedAt ?? null,
     unassigned: Boolean(s.unassigned),
     createdAt: s.createdAt ?? null,
     updatedAt: s.updatedAt ?? null,
@@ -178,12 +183,7 @@ export const formatSnippetsMarkdown = (
   snippets: SnippetView[],
   semanticScores?: Record<number, number>,
 ): string => {
-  const lines: string[] = [
-    '[Note for assistant: these results are already displayed to the user in the inline Second Brain widget. Do NOT repeat or re-list the snippets in your reply — briefly synthesize or directly answer the question.]',
-    '',
-    `## ${title} (${snippets.length})`,
-    '',
-  ]
+  const lines: string[] = [`## ${title} (${snippets.length})`, '']
   if (snippets.length === 0) {
     lines.push('_No matching snippets._')
     return lines.join('\n')

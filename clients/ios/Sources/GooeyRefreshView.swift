@@ -1,78 +1,88 @@
 import SwiftUI
 import UIKit
 
-/// Vector-crisp sticky gooey teardrop pull-to-refresh (classic iOS rubber-band meniscus +
-/// stretching cubic-Bézier neck that thins as you pull and detaches cleanly at threshold).
-private struct StickyTeardropShape: Shape {
-  var pull: CGFloat
-  var threshold: CGFloat
-  var headCenterY: CGFloat
-  var headRadius: CGFloat
-  var detached: Bool
+/// Crisp Twin Mind split-orb refresh mark: two D-hemispheres start staggered & separated
+/// (`11 pt` vertical, `10 pt` horizontal), close together along a `1.6×` ease-in curve into a
+/// unified circle at threshold, and reveal a clockwise circular refresh arrow while syncing.
+private struct TwinMindRefreshOrb: View {
+  let closeProgress: CGFloat // 0 = separated Twin Mind, 1 = closed unified orb
+  let closed: Bool
+  let orbColor: Color
+  let arrowReveal: Double
+  let spinDegrees: Double
+  let popScale: CGFloat
 
-  var animatableData: CGFloat {
-    get { headCenterY }
-    set { headCenterY = newValue }
-  }
+  private let radius: CGFloat = 13.5
+  private let maxStagger: CGFloat = 11.0
+  private let maxGap: CGFloat = 10.0
 
-  func path(in rect: CGRect) -> Path {
-    var path = Path()
-    let midX = rect.midX
+  var body: some View {
+    let remaining = closed ? 0 : (1 - closeProgress)
+    // Subpixel overlap (-0.35) when closed prevents any hairline seam between hemispheres
+    let halfGap: CGFloat = closed ? -0.35 : (maxGap * 0.5) * remaining - 0.35 * closeProgress
+    let halfStagger: CGFloat = closed ? 0 : (maxStagger * 0.5) * remaining
+    let orbScale: CGFloat = (0.82 + 0.18 * (closed ? 1 : closeProgress)) * popScale
 
-    if detached {
-      path.addEllipse(
-        in: CGRect(
-          x: midX - headRadius,
-          y: headCenterY - headRadius,
-          width: headRadius * 2,
-          height: headRadius * 2
+    ZStack {
+      Canvas { ctx, size in
+        let cx = size.width / 2
+        let cy = size.height / 2
+
+        var left = Path()
+        left.addArc(
+          center: CGPoint(x: cx - halfGap, y: cy - halfStagger),
+          radius: radius,
+          startAngle: .degrees(90),
+          endAngle: .degrees(270),
+          clockwise: false
         )
-      )
-      return path
+        left.closeSubpath()
+        ctx.fill(left, with: .color(orbColor))
+
+        var right = Path()
+        right.addArc(
+          center: CGPoint(x: cx + halfGap, y: cy + halfStagger),
+          radius: radius,
+          startAngle: .degrees(-90),
+          endAngle: .degrees(90),
+          clockwise: false
+        )
+        right.closeSubpath()
+        ctx.fill(right, with: .color(orbColor))
+      }
+      .frame(width: 64, height: 64)
+      .scaleEffect(orbScale)
+
+      // Clockwise 270° circular arrow ending at 3 o'clock with tangential chevron tip
+      Canvas { ctx, size in
+        let cx = size.width / 2
+        let cy = size.height / 2
+        let r: CGFloat = 6.2
+
+        var arc = Path()
+        arc.addArc(
+          center: CGPoint(x: cx, y: cy),
+          radius: r,
+          startAngle: .degrees(90),
+          endAngle: .degrees(360),
+          clockwise: false
+        )
+
+        var chevron = Path()
+        chevron.move(to: CGPoint(x: cx + 3.9, y: cy - 1.5))
+        chevron.addLine(to: CGPoint(x: cx + 6.2, y: cy + 1.1))
+        chevron.addLine(to: CGPoint(x: cx + 8.5, y: cy - 1.5))
+
+        let stroke = StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
+        ctx.stroke(arc, with: .color(.white), style: stroke)
+        ctx.stroke(chevron, with: .color(.white), style: stroke)
+      }
+      .frame(width: 32, height: 32)
+      .rotationEffect(.degrees(spinDegrees))
+      .scaleEffect(0.65 + 0.35 * arrowReveal)
+      .opacity(arrowReveal)
     }
-
-    guard pull > 2 else { return path }
-    let progress = min(max(pull / threshold, 0), 1.0)
-
-    let anchorHalfW: CGFloat = (28 + (1 - progress) * 22) * min(progress * 3.0, 1.0)
-    let neckHalfW: CGFloat = max(2.2, headRadius * (0.82 - progress * 0.62))
-    let neckY: CGFloat = headCenterY * 0.44
-
-    path.move(to: CGPoint(x: midX - anchorHalfW, y: 0))
-    path.addLine(to: CGPoint(x: midX + anchorHalfW, y: 0))
-
-    path.addCurve(
-      to: CGPoint(x: midX + neckHalfW, y: neckY),
-      control1: CGPoint(x: midX + anchorHalfW * 0.42, y: 0),
-      control2: CGPoint(x: midX + neckHalfW, y: neckY * 0.35)
-    )
-    path.addCurve(
-      to: CGPoint(x: midX + headRadius, y: headCenterY),
-      control1: CGPoint(x: midX + neckHalfW, y: neckY + (headCenterY - neckY) * 0.52),
-      control2: CGPoint(x: midX + headRadius, y: headCenterY - headRadius * 0.55)
-    )
-
-    path.addArc(
-      center: CGPoint(x: midX, y: headCenterY),
-      radius: headRadius,
-      startAngle: .degrees(0),
-      endAngle: .degrees(180),
-      clockwise: false
-    )
-
-    path.addCurve(
-      to: CGPoint(x: midX - neckHalfW, y: neckY),
-      control1: CGPoint(x: midX - headRadius, y: headCenterY - headRadius * 0.55),
-      control2: CGPoint(x: midX - neckHalfW, y: neckY + (headCenterY - neckY) * 0.52)
-    )
-    path.addCurve(
-      to: CGPoint(x: midX - anchorHalfW, y: 0),
-      control1: CGPoint(x: midX - neckHalfW, y: neckY * 0.35),
-      control2: CGPoint(x: midX - anchorHalfW * 0.42, y: 0)
-    )
-    path.closeSubpath()
-
-    return path
+    .frame(width: 64, height: 64)
   }
 }
 
@@ -84,48 +94,69 @@ private enum RefreshPhase: Equatable {
   case settling
 }
 
-/// Top-pinned sticky gooey pull-to-refresh ScrollView with a unified droplet view across
-/// pulling -> snapped -> refreshing so releasing smoothly glides to resting height with zero jump.
+/// Top-pinned Twin Mind split-orb pull-to-refresh ScrollView.
+/// Renders the orb behind the scrolling list and clipped beneath the navigation bar.
 struct GooeyRefreshScrollView<Content: View>: View {
   let accent: Color
+  let bg: Color
   let isRefreshing: Bool
   let onRefresh: () async -> Void
   @ViewBuilder let content: () -> Content
 
-  private let threshold: CGFloat = 86
-  private let restHeight: CGFloat = 56
-  private let restCenterY: CGFloat = 28
-  private let snappedRadius: CGFloat = 16
+  private let revealStart: CGFloat = 24
+  private let threshold: CGFloat = 118
+  private let restHeight: CGFloat = 64
+  private let closeDeadband: CGFloat = 0.30
+  private let easePower: Double = 1.6
 
   @State private var pullDistance: CGFloat = 0
   @State private var phase: RefreshPhase = .idle
-  @State private var spinAngle: Double = 0
+  @State private var spinDegrees: Double = -35
+  @State private var snapPop: CGFloat = 1.0
 
   private var isVisible: Bool {
-    phase == .refreshing || ((phase == .pulling || phase == .snapped) && pullDistance > 3)
+    phase == .refreshing || ((phase == .pulling || phase == .snapped) && pullDistance > revealStart)
   }
 
-  private var progress: CGFloat {
-    min(max(pullDistance / threshold, 0), 1.0)
+  private var rawProgress: CGFloat {
+    let span = max(1, threshold - revealStart)
+    return min(max((pullDistance - revealStart) / span, 0), 1.0)
   }
 
-  private var currentRadius: CGFloat {
-    (phase == .snapped || phase == .refreshing) ? snappedRadius : (11 + progress * 5)
+  private var closeProgress: CGFloat {
+    let normalized = min(max((rawProgress - closeDeadband) / (1 - closeDeadband), 0), 1)
+    return CGFloat(pow(Double(normalized), easePower))
   }
 
-  private var currentCenterY: CGFloat {
-    switch phase {
-    case .refreshing:
-      restCenterY
-    case .snapped:
-      max(restCenterY, min(pullDistance * 0.46, 46))
-    default:
-      min(max(currentRadius + 2, pullDistance * 0.46), 46)
-    }
+  private var orbOpacity: Double {
+    if phase == .refreshing { return 1.0 }
+    return Double(min(max((pullDistance - revealStart) / 32, 0), 1))
   }
 
   var body: some View {
     ZStack(alignment: .top) {
+      // Layer 0 (behind list & clipped beneath header bar)
+      if isVisible {
+        let closed = phase == .snapped || phase == .refreshing
+        let zoneHeight = phase == .refreshing ? restHeight : max(restHeight, pullDistance)
+
+        TwinMindRefreshOrb(
+          closeProgress: closeProgress,
+          closed: closed,
+          orbColor: accent,
+          arrowReveal: closed ? 1.0 : 0.0,
+          spinDegrees: phase == .refreshing ? spinDegrees : -35,
+          popScale: snapPop
+        )
+        .opacity(orbOpacity)
+        .frame(maxWidth: .infinity)
+        .frame(height: zoneHeight)
+        .offset(y: phase == .refreshing ? 0 : min(0, pullDistance - restHeight) * 0.5)
+        .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.16), value: closed)
+      }
+
+      // Layer 1 (list glides cleanly over the orb, revealing it from behind only on pull-down)
       ScrollView {
         VStack(spacing: 0) {
           if phase == .refreshing {
@@ -134,6 +165,8 @@ struct GooeyRefreshScrollView<Content: View>: View {
               .transition(.opacity)
           }
           content()
+            .frame(maxWidth: .infinity)
+            .background(bg)
         }
       }
       .onScrollGeometryChange(for: CGFloat.self) { geo in
@@ -142,17 +175,22 @@ struct GooeyRefreshScrollView<Content: View>: View {
         pullDistance = newPull
         switch phase {
         case .idle:
-          if newPull > 3 && !isRefreshing {
+          if newPull > revealStart && !isRefreshing {
             phase = .pulling
           }
         case .pulling:
           if newPull >= threshold {
             phase = .snapped
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            triggerPop()
           } else if newPull <= 1 {
             phase = .idle
           }
-        case .snapped, .refreshing:
+        case .snapped:
+          if newPull < threshold * 0.85 {
+            phase = newPull <= 1 ? .idle : .pulling
+          }
+        case .refreshing:
           break
         case .settling:
           if newPull <= 1 {
@@ -165,63 +203,44 @@ struct GooeyRefreshScrollView<Content: View>: View {
           triggerRefresh()
         }
       }
+    }
+    .clipped()
+    .animation(.spring(response: 0.30, dampingFraction: 0.84), value: phase)
+  }
 
-      // Single continuous droplet across pulling -> snapped -> refreshing (zero branch-swap jump)
-      if isVisible {
-        let detached = phase == .snapped || phase == .refreshing
-        let arrowOpacity: Double = detached ? 1.0 : Double(max(0, (progress - 0.25) / 0.75))
-        let arrowRotation: Double = phase == .refreshing ? spinAngle : Double(progress) * 260
-
-        ZStack(alignment: .top) {
-          StickyTeardropShape(
-            pull: pullDistance,
-            threshold: threshold,
-            headCenterY: currentCenterY,
-            headRadius: currentRadius,
-            detached: detached
-          )
-          .fill(accent)
-          .shadow(color: accent.opacity(0.22), radius: 6, y: 2)
-
-          Image(systemName: "arrow.clockwise")
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 24, height: 24)
-            .rotationEffect(.degrees(arrowRotation))
-            .opacity(arrowOpacity)
-            .offset(y: currentCenterY - 12)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: max(pullDistance, restHeight + 24))
-        .clipped()
-        .allowsHitTesting(false)
-        .transition(.opacity)
+  private func triggerPop() {
+    withAnimation(.spring(response: 0.18, dampingFraction: 0.55)) {
+      snapPop = 1.10
+    }
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 140_000_000)
+      withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+        snapPop = 1.0
       }
     }
-    .animation(.spring(response: 0.28, dampingFraction: 0.84), value: phase)
   }
 
   private func triggerRefresh() {
     guard phase != .refreshing else { return }
-    let startAngle = Double(progress) * 260
-    spinAngle = startAngle
-    withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+    spinDegrees = -35
+    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
       phase = .refreshing
     }
-    withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
-      spinAngle = startAngle + 360
+    withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) {
+      spinDegrees = 325
     }
     Task {
       let start = Date()
       await onRefresh()
       let elapsed = Date().timeIntervalSince(start)
-      if elapsed < 0.5 {
-        try? await Task.sleep(nanoseconds: UInt64((0.5 - elapsed) * 1_000_000_000))
+      if elapsed < 0.55 {
+        try? await Task.sleep(nanoseconds: UInt64((0.55 - elapsed) * 1_000_000_000))
       }
       await MainActor.run {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
           phase = pullDistance <= 1 ? .idle : .settling
         }
+        spinDegrees = -35
       }
     }
   }

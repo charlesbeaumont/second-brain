@@ -17,7 +17,7 @@ export type DestinationRow = {
 export default (async (based, payload) => {
   const projectQuery = based.db
     .query('project')
-    .include('name', 'slug', 'scope', 'status', 'updatedAt')
+    .include('name', 'slug', 'scope', 'status', 'archivedAt', 'updatedAt')
     .range(0, 500)
 
   if (!payload?.includeDone) {
@@ -28,12 +28,12 @@ export default (async (based, payload) => {
     .query({
       people: based.db
         .query('person')
-        .include('name', 'slug', 'updatedAt')
+        .include('name', 'slug', 'archivedAt', 'updatedAt')
         .range(0, 500),
       projects: projectQuery,
       topics: based.db
         .query('topic')
-        .include('name', 'slug', 'updatedAt')
+        .include('name', 'slug', 'scope', 'archivedAt', 'updatedAt')
         .range(0, 500),
     })
     .get()
@@ -41,6 +41,7 @@ export default (async (based, payload) => {
   const rows: DestinationRow[] = []
 
   for (const person of people) {
+    if (person.archivedAt) continue
     rows.push({
       id: person.id,
       type: 'person',
@@ -50,6 +51,7 @@ export default (async (based, payload) => {
     })
   }
   for (const project of projects) {
+    if (project.archivedAt) continue
     rows.push({
       id: project.id,
       type: 'project',
@@ -60,9 +62,11 @@ export default (async (based, payload) => {
     })
   }
   for (const topic of topics) {
+    if (topic.archivedAt) continue
     rows.push({
       id: topic.id,
       type: 'topic',
+      scope: (topic.scope ?? 'work') as ProjectScope,
       slug: topic.slug,
       name: topic.name,
       updatedAt: topic.updatedAt,

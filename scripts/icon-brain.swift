@@ -86,14 +86,14 @@ func twinMindPath(
 
   // Left hemisphere (gently nudged up, crisp straight inner edge)
   let cL = CGPoint(x: c.x, y: c.y + stagger)
+  p.move(to: CGPoint(x: cL.x - gap, y: cL.y + dy))
   p.addArc(center: cL, radius: R, startAngle: .pi - halfAngle, endAngle: .pi + halfAngle, clockwise: false)
-  p.addLine(to: CGPoint(x: rng?.j(cL.x - gap, 2) ?? (cL.x - gap), y: cL.y + dy))
   p.closeSubpath()
 
   // Right hemisphere (gently nudged down, crisp straight inner edge)
   let cR = CGPoint(x: c.x, y: c.y - stagger)
+  p.move(to: CGPoint(x: cR.x + gap, y: cR.y - dy))
   p.addArc(center: cR, radius: R, startAngle: -halfAngle, endAngle: halfAngle, clockwise: false)
-  p.addLine(to: CGPoint(x: rng?.j(cR.x + gap, 2) ?? (cR.x + gap), y: cR.y - dy))
   p.closeSubpath()
 
   return p
@@ -260,6 +260,51 @@ func renderIos(_ v: Variant) -> CGImage {
   return ctx.makeImage()!
 }
 
+/// Full-bleed 1024x1024 Royal Sapphire iOS AppIcon (smooth luminous gradient + crisp white Twin Mind).
+func renderIosSapphire() -> CGImage {
+  let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+  let ctx = CGContext(
+    data: nil, width: Int(size), height: Int(size), bitsPerComponent: 8, bytesPerRow: 0,
+    space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+  )!
+
+  let bgGrad = CGGradient(colorsSpace: cs, colors: [rgb(0x162C9E), rgb(0x2B52E8)] as CFArray, locations: [0, 1])!
+  ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: 0), end: CGPoint(x: 512, y: size), options: [])
+
+  let glow = CGGradient(colorsSpace: cs, colors: [rgb(0x5482FF, 0.34), rgb(0x5482FF, 0.0)] as CFArray, locations: [0, 1])!
+  ctx.drawRadialGradient(
+    glow,
+    startCenter: CGPoint(x: 512, y: 680), startRadius: 0,
+    endCenter: CGPoint(x: 512, y: 540), endRadius: 680,
+    options: []
+  )
+
+  var noRng: RNG? = nil
+  let shape = twinMindPath(
+    center: CGPoint(x: 512, y: 512),
+    radius: 324,
+    gap: 27,
+    stagger: 20,
+    rng: &noRng
+  )
+
+  ctx.saveGState()
+  ctx.setShadow(offset: CGSize(width: 0, height: -16), blur: 44, color: rgb(0x000000, 0.30))
+  ctx.addPath(shape)
+  ctx.setFillColor(rgb(0xEEF3FF))
+  ctx.fillPath()
+  ctx.restoreGState()
+
+  ctx.saveGState()
+  ctx.addPath(shape)
+  ctx.clip()
+  let orbGrad = CGGradient(colorsSpace: cs, colors: [rgb(0xEEF3FF), rgb(0xFFFFFF)] as CFArray, locations: [0, 1])!
+  ctx.drawLinearGradient(orbGrad, start: CGPoint(x: 512, y: 120), end: CGPoint(x: 512, y: 904), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+  ctx.restoreGState()
+
+  return ctx.makeImage()!
+}
+
 /// Crisp 44x44 (@2x 22pt) macOS menu-bar template icon (pure black silhouette on transparent).
 func renderTray() -> CGImage {
   let s: CGFloat = 44
@@ -291,10 +336,16 @@ if args.first == "--tray" {
   let out = args.dropFirst().first ?? "resources/TrayIcon.png"
   savePng(renderTray(), to: out)
   print("Wrote menu-bar tray icon -> \(out)")
+} else if args.first == "--ios-sapphire" {
+  let out = args.dropFirst().first ?? "clients/ios/Resources/Assets.xcassets/AppIconKon.appiconset/AppIconKon-1024.png"
+  savePng(renderIosSapphire(), to: out)
+  print("Wrote iOS Royal Sapphire AppIcon -> \(out)")
 } else if args.first == "--ios" {
   let out = args.dropFirst().first ?? "clients/ios/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
-  savePng(renderIos(variants[0]), to: out)
-  print("Wrote iOS full-bleed AppIcon -> \(out)")
+  let variantArg = args.dropFirst(2).first
+  let chosen = variantArg.flatMap { name in variants.first { $0.name == name } } ?? variants[0]
+  savePng(renderIos(chosen), to: out)
+  print("Wrote iOS full-bleed AppIcon (\(chosen.name)) -> \(out)")
 } else {
   let outDir = args.first ?? "resources"
   let wanted = Set(args.dropFirst())

@@ -4,11 +4,13 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BasedTestFunction } from '@based'
 import {
+  syncAndApply,
   syncWithCloud,
   verifyCloudConnection,
 } from '../../functions/cloud-sync.js'
@@ -18,7 +20,12 @@ import {
   encryptOpPayload,
   generateEncryptionKey,
 } from '../../functions/crypto.js'
-import { getDeviceId, shardFilename } from '../../functions/oplog-io.js'
+import {
+  appendLocalOps,
+  getDeviceId,
+  shardFilename,
+} from '../../functions/oplog-io.js'
+import { withSyncLock } from '../../functions/sync-lock.js'
 import {
   deviceIdFromFilename,
   parseJsonlOps,
@@ -27,7 +34,10 @@ import {
   type BrainOp,
 } from '../../packages/core/oplog.js'
 
-const makeMockCloudflareD1Fetch = (validToken: string) => {
+const makeMockCloudflareD1Fetch = (
+  validToken: string,
+  limits = { payloadChars: Infinity, postBytes: Infinity },
+) => {
   type Row = {
     seq: number
     id: string
@@ -37,13 +47,18 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
   }
   const rows: Row[] = []
   const seen = new Set<string>()
+  const devices = new Map<string, { lastSeq: number; updatedAt: number }>()
+  let nextSeq = 1
 
   const insert = (op: Omit<Row, 'seq'>): boolean => {
     if (seen.has(op.id)) return false
     seen.add(op.id)
-    rows.push({ seq: rows.length + 1, ...op })
+    rows.push({ seq: nextSeq++, ...op })
     return true
   }
+
+  const latestSeqOf = (): number =>
+    rows.length > 0 ? rows[rows.length - 1]!.seq : 0
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.toString())
@@ -58,7 +73,15 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
 
     if (method === 'GET' && url.pathname === '/health') {
       return new Response(
-        JSON.stringify({ ok: true, latestSeq: rows.length }),
+        JSON.stringify({
+          ok: true,
+          latestSeq: latestSeqOf(),
+          opCount: rows.length,
+          devices: Array.from(devices.entries()).map(([dev, meta]) => ({
+            dev,
+            ...meta,
+          })),
+        }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }
@@ -66,11 +89,19 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
     if (method === 'GET' && url.pathname === '/ops') {
       const since = Number(url.searchParams.get('since') ?? '0')
       const limit = Number(url.searchParams.get('limit') ?? '2000')
+      const dev = url.searchParams.get('dev')?.trim() ?? ''
       const matching = rows.filter((r) => r.seq > since)
       const hasMore = matching.length > limit
       const slice = hasMore ? matching.slice(0, limit) : matching
       const latestSeq =
-        slice.length > 0 ? slice[slice.length - 1]!.seq : rows.length
+        slice.length > 0 ? slice[slice.length - 1]!.seq : latestSeqOf()
+      if (dev && !hasMore) {
+        const prev = devices.get(dev)?.lastSeq ?? 0
+        devices.set(dev, {
+          lastSeq: Math.max(prev, latestSeq),
+          updatedAt: Date.now(),
+        })
+      }
       return new Response(JSON.stringify({ ops: slice, latestSeq, hasMore }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -81,12 +112,18 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as {
         ops: Array<Omit<Row, 'seq'>>
       }
+      if (Buffer.byteLength(String(init?.body)) > limits.postBytes) {
+        return new Response('Payload too large', { status: 413 })
+      }
+      if (body.ops.some((op) => op.payload.length > limits.payloadChars)) {
+        return new Response('Invalid op entry', { status: 400 })
+      }
       let inserted = 0
       for (const op of body.ops ?? []) {
         if (insert(op)) inserted++
       }
       return new Response(
-        JSON.stringify({ latestSeq: rows.length, inserted }),
+        JSON.stringify({ latestSeq: latestSeqOf(), inserted }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     }
@@ -94,7 +131,7 @@ const makeMockCloudflareD1Fetch = (validToken: string) => {
     return new Response('not found', { status: 404 })
   }
 
-  return { rows, insert, fetchImpl }
+  return { rows, devices, insert, fetchImpl }
 }
 
 export default (async (based, t) => {
@@ -484,6 +521,372 @@ export default (async (based, t) => {
         rmSync(dirA, { recursive: true, force: true })
         rmSync(dirB, { recursive: true, force: true })
       }
+    },
+  )
+
+  await t.test(
+    'topic scope and entity archivedAt (archive & restore) round-trip cleanly through v2 JSONL and reduceOps',
+    async () => {
+      const ops: BrainOp[] = [
+        {
+          id: 'ent-sc-1',
+          ts: 1781639000000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'personal',
+        },
+        {
+          id: 'ent-ar-1',
+          ts: 1781639001000,
+          dev: 'mac-a',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'personal',
+          archivedAt: 1781639001000,
+        },
+        {
+          id: 'ent-ar-2',
+          ts: 1781639002000,
+          dev: 'mac-b',
+          op: 'entity.upsert',
+          entityType: 'topic',
+          slug: 'home-renovation',
+          name: 'Home Renovation',
+          scope: 'work',
+          archivedAt: null,
+        },
+      ]
+
+      const wire = ops.map(serializeOp).join('\n')
+      const parsed = parseJsonlOps(wire, 'mac-a')
+      t.equal(parsed.length, 3)
+
+      const archivedState = reduceOps(parsed.slice(0, 2))
+      const archivedTopic = archivedState.entities.find(
+        (e) => e.slug === 'home-renovation',
+      )
+      t.equal(archivedTopic?.scope, 'personal')
+      t.equal(archivedTopic?.archivedAt, 1781639001000)
+
+      const restoredState = reduceOps(parsed)
+      const restoredTopic = restoredState.entities.find(
+        (e) => e.slug === 'home-renovation',
+      )
+      t.equal(restoredTopic?.scope, 'work')
+      t.equal(restoredTopic?.archivedAt, null)
+    },
+  )
+
+  const withDevices = async (
+    run: (h: {
+      dirs: string[]
+      as: (dev: string) => void
+      write: (dir: string, uuid: string, body: string, ts?: number) => void
+      bodies: (dir: string) => Record<string, string>
+    }) => Promise<void>,
+  ) => {
+    const prevDev = process.env.SECOND_BRAIN_DEVICE_ID
+    const dirs = ['a', 'b', 'c'].map((n) =>
+      mkdtempSync(join(tmpdir(), `sb-sync-${n}-`)),
+    )
+    const as = (dev: string) => {
+      process.env.SECOND_BRAIN_DEVICE_ID = dev
+    }
+    const readOps = (dir: string) =>
+      readdirSync(join(dir, 'events')).flatMap((f) =>
+        parseJsonlOps(
+          readFileSync(join(dir, 'events', f), 'utf8'),
+          deviceIdFromFilename(f),
+        ),
+      )
+    try {
+      await run({
+        dirs,
+        as,
+        write: (dir, uuid, body, ts = Date.now()) => {
+          appendLocalOps(
+            [
+              {
+                id: uuid,
+                ts,
+                dev: getDeviceId(dir),
+                op: 'snippet.create',
+                uuid,
+                body,
+                kind: 'thought',
+                createdAt: ts,
+              },
+            ],
+            dir,
+          )
+        },
+        bodies: (dir) =>
+          Object.fromEntries(
+            reduceOps(readOps(dir)).snippets.map((s) => [s.uuid, s.body]),
+          ),
+      })
+    } finally {
+      if (prevDev === undefined) delete process.env.SECOND_BRAIN_DEVICE_ID
+      else process.env.SECOND_BRAIN_DEVICE_ID = prevDev
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const config = { url: 'https://sync.example.workers.dev', token: 'tok' }
+
+  await t.test('pref.set syncs settings between devices', async () => {
+    await withDevices(async ({ dirs, as }) => {
+      const { fetchImpl } = makeMockCloudflareD1Fetch('tok')
+      as('mac-a')
+      const theme = { mode: 'system', lightName: 'Washi Bengara' }
+      const saved = await based.call('sync-oplog', {
+        action: 'pref-set',
+        syncDir: dirs[0],
+        prefKey: 'theme',
+        prefValue: theme,
+      })
+      t.deepEqual(saved.prefs?.theme, theme)
+      await syncWithCloud({ syncDir: dirs[0]!, config, fetchImpl })
+      as('mac-b')
+      await syncWithCloud({ syncDir: dirs[1]!, config, fetchImpl })
+      const status = await based.call('sync-oplog', {
+        action: 'status',
+        syncDir: dirs[1],
+      })
+      t.deepEqual(status.prefs?.theme, theme)
+    })
+  })
+
+  await t.test(
+    'a note pushed by another device between pull and push is picked up on the next sync',
+    async () => {
+      await withDevices(async ({ dirs, as, write, bodies }) => {
+        const mock = makeMockCloudflareD1Fetch('tok')
+        as('phone')
+        write(dirs[1]!, 'phone-note', 'from phone')
+        as('mac')
+        write(dirs[0]!, 'mac-note', 'from mac')
+
+        let raced = false
+        const racing: typeof fetch = async (input, init) => {
+          if (init?.method === 'POST' && !raced) {
+            raced = true
+            as('phone')
+            await syncWithCloud({
+              syncDir: dirs[1]!,
+              config,
+              fetchImpl: mock.fetchImpl,
+            })
+            as('mac')
+          }
+          return mock.fetchImpl(input, init)
+        }
+        await syncWithCloud({ syncDir: dirs[0]!, config, fetchImpl: racing })
+        t.equal(raced, true)
+        await syncWithCloud({
+          syncDir: dirs[0]!,
+          config,
+          fetchImpl: mock.fetchImpl,
+        })
+        t.equal(bodies(dirs[0]!)['phone-note'], 'from phone')
+      })
+    },
+  )
+
+  await t.test(
+    'syncing never rewrites cloud history, so a late offline edit reaches every device',
+    async () => {
+      await withDevices(async ({ dirs, as, write, bodies }) => {
+        const mock = makeMockCloudflareD1Fetch('tok')
+        const [mac, phone, fresh] = dirs as [string, string, string]
+        const paths = new Set<string>()
+        const fetchImpl: typeof fetch = async (input, init) => {
+          paths.add(new URL(String(input)).pathname)
+          return mock.fetchImpl(input, init)
+        }
+        const sync = async (dev: string, dir: string) => {
+          as(dev)
+          await syncAndApply(based, { syncDir: dir, config, fetchImpl })
+        }
+        const start = Date.now() - 100_000
+        as('mac')
+        write(mac, 'shared', 'original', start)
+        await sync('mac', mac)
+        await sync('phone', phone)
+
+        as('phone')
+        appendLocalOps(
+          [
+            {
+              id: 'offline-edit',
+              ts: start + 1000,
+              dev: 'phone',
+              op: 'snippet.setBody',
+              uuid: 'shared',
+              body: 'edited offline',
+            },
+          ],
+          phone,
+        )
+        as('mac')
+        for (let i = 0; i < 300; i++) {
+          appendLocalOps(
+            [
+              {
+                id: `kind-${i}`,
+                ts: start + 2000 + i,
+                dev: 'mac',
+                op: 'snippet.setKind',
+                uuid: 'shared',
+                kind: i % 2 ? 'thought' : 'decision',
+              },
+            ],
+            mac,
+          )
+        }
+        await sync('mac', mac)
+        await sync('mac', mac)
+        await sync('phone', phone)
+        await sync('mac', mac)
+        await sync('fresh', fresh)
+
+        t.deepEqual([...paths], ['/ops'])
+        for (const dir of dirs) t.equal(bodies(dir).shared, 'edited offline')
+      })
+    },
+  )
+
+  await t.test(
+    'large notes are split into accepted batches and one refused note does not hold back the rest',
+    async () => {
+      await withDevices(async ({ dirs, as, write }) => {
+        const mock = makeMockCloudflareD1Fetch('tok', {
+          payloadChars: 64 * 1024,
+          postBytes: 256 * 1024,
+        })
+        as('mac')
+        const dir = dirs[0]!
+        for (let i = 0; i < 10; i++) write(dir, `big-${i}`, 'x'.repeat(30_000))
+        write(dir, 'huge', 'y'.repeat(70_000))
+        write(dir, 'after', 'small')
+        const sync = () =>
+          syncWithCloud({ syncDir: dir, config, fetchImpl: mock.fetchImpl })
+        const first = await sync()
+        t.equal(first.pushed, 11)
+        t.equal(first.tooLarge, 1)
+        t.ok(mock.rows.some((r) => r.id === 'after'))
+        t.ok(!mock.rows.some((r) => r.id === 'huge'))
+        const second = await sync()
+        t.equal(second.pushed, 0)
+        t.equal(second.tooLarge, 1)
+      })
+    },
+  )
+
+  await t.test(
+    'notes pulled before a crash or a failed push still reach the database',
+    async () => {
+      await withDevices(async ({ dirs, as, write }) => {
+        const mock = makeMockCloudflareD1Fetch('tok')
+        const [mac, phone] = dirs as [string, string]
+        const inDb = async (uuid: string) =>
+          Boolean(await based.db.query('snippet', { uuid }).include('id').get())
+        const pushFromPhone = async (uuid: string) => {
+          as('phone')
+          write(phone, uuid, uuid)
+          await syncWithCloud({
+            syncDir: phone,
+            config,
+            fetchImpl: mock.fetchImpl,
+          })
+          as('mac')
+        }
+
+        await pushFromPhone('crash-note')
+        await syncWithCloud({
+          syncDir: mac,
+          config,
+          fetchImpl: mock.fetchImpl,
+        })
+        t.equal(await inDb('crash-note'), false)
+        await syncAndApply(based, {
+          syncDir: mac,
+          config,
+          fetchImpl: mock.fetchImpl,
+        })
+        t.equal(await inDb('crash-note'), true)
+        t.ok(!existsSync(join(mac, 'pending-apply')))
+
+        await pushFromPhone('failed-push-note')
+        write(mac, 'unpushed', 'unpushed')
+        let failed = ''
+        await syncAndApply(based, {
+          syncDir: mac,
+          config,
+          fetchImpl: async (input, init) =>
+            init?.method === 'POST'
+              ? new Response('down', { status: 503 })
+              : mock.fetchImpl(input, init),
+        }).catch((err: Error) => {
+          failed = err.message
+        })
+        t.ok(failed.includes('503'))
+        t.equal(await inDb('failed-push-note'), true)
+      })
+    },
+  )
+
+  await t.test(
+    'a server that never answers ends in a timeout and releases the lock',
+    async () => {
+      await withDevices(async ({ dirs }) => {
+        const dir = dirs[0]!
+        const hang: typeof fetch = (_input, init) =>
+          new Promise((_resolve, reject) => {
+            init!.signal!.addEventListener('abort', () =>
+              reject(init!.signal!.reason),
+            )
+          })
+        let message = ''
+        await withSyncLock(dir, () =>
+          syncWithCloud({
+            syncDir: dir,
+            config,
+            fetchImpl: hang,
+            timeoutMs: 50,
+          }),
+        ).catch((err: Error) => {
+          message = err.message
+        })
+        t.equal(message, 'Cloud sync timed out')
+        t.equal(await withSyncLock(dir, async () => 'free', 0), 'free')
+      })
+    },
+  )
+
+  await t.test(
+    'syncs on one folder run one at a time and a dead lock is taken over',
+    async () => {
+      await withDevices(async ({ dirs }) => {
+        const dir = dirs[0]!
+        let running = 0
+        let peak = 0
+        const job = async () => {
+          peak = Math.max(peak, ++running)
+          await new Promise((r) => setTimeout(r, 20))
+          running--
+        }
+        await Promise.all([1, 2, 3].map(() => withSyncLock(dir, job)))
+        t.equal(peak, 1)
+
+        writeFileSync(join(dir, 'sync.lock'), '999999')
+        t.equal(await withSyncLock(dir, async () => 'taken', 500), 'taken')
+      })
     },
   )
 }) satisfies BasedTestFunction

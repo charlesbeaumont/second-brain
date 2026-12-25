@@ -14,6 +14,7 @@ struct BrainHomeView: View {
   @State private var captureRequest: CaptureRequest?
   @State private var settingsPresented = false
   @State private var assigningSnippet: BrainSnippet?
+  @State private var panelDragOffset: CGFloat = 0
 
   private let captureBridge = QuickCaptureBridge.shared
 
@@ -28,41 +29,109 @@ struct BrainHomeView: View {
   }
 
   var body: some View {
-    ZStack(alignment: .bottom) {
-      theme.bg.ignoresSafeArea()
+    GeometryReader { geo in
+      let screenW = max(geo.size.width, 1)
+      let panelOpen = assigningSnippet != nil
+      let dismissProgress = panelOpen ? min(max(panelDragOffset / screenW, 0), 1) : 1
+      let parallaxOffset = panelOpen ? -screenW * 0.28 * (1 - dismissProgress) : 0
+      let dimOpacity = panelOpen ? 0.14 * (1 - dismissProgress) : 0
 
-      VStack(spacing: 0) {
-        headerBar
-        tabsBar
-        if let selected = model.selectedEntity {
-          selectedEntityBar(selected)
-        }
-        Divider().overlay(theme.border)
-        contentBody
-      }
+      ZStack(alignment: .leading) {
+        ZStack(alignment: .bottom) {
+          theme.bg.ignoresSafeArea()
 
-      if selecting {
-        bulkActionBar
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-      } else {
-        HStack {
-          Spacer()
-          Button {
-            captureRequest = CaptureRequest(text: "")
-          } label: {
-            Image(systemName: "plus")
-          .font(.system(size: 20, weight: .semibold))
-          .foregroundStyle(.white)
-          .frame(width: DS.Control.fab, height: DS.Control.fab)
-          .background(theme.accent, in: Circle())
-          .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+          VStack(spacing: 0) {
+            headerBar
+              .zIndex(2)
+            tabsBar
+              .zIndex(2)
+            if let selected = model.selectedEntity {
+              selectedEntityBar(selected)
+                .zIndex(2)
+            }
+            Divider().overlay(theme.border)
+              .zIndex(2)
+            contentBody
+              .zIndex(1)
+          }
+
+          if selecting {
+            bulkActionBar
+              .transition(.move(edge: .bottom).combined(with: .opacity))
+          } else {
+            HStack {
+              Spacer()
+              Button {
+                captureRequest = CaptureRequest(text: "")
+              } label: {
+                Image(systemName: "plus")
+                  .font(.system(size: 20, weight: .semibold))
+                  .foregroundStyle(.white)
+                  .frame(width: DS.Control.fab, height: DS.Control.fab)
+                  .background(theme.accent, in: Circle())
+                  .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+              }
+              .padding(.trailing, DS.Space.xl)
+              .padding(.bottom, DS.Space.xl)
+              .accessibilityLabel("New capture")
+            }
+            .transition(.scale.combined(with: .opacity))
+          }
         }
-        .padding(.trailing, DS.Space.xl)
-        .padding(.bottom, DS.Space.xl)
-          .accessibilityLabel("New capture")
+        .offset(x: parallaxOffset)
+        .overlay {
+          if panelOpen {
+            Color.black
+              .opacity(dimOpacity)
+              .ignoresSafeArea()
+              .allowsHitTesting(false)
+          }
         }
-        .transition(.scale.combined(with: .opacity))
+        .allowsHitTesting(!panelOpen)
+
+        if let snippet = assigningSnippet {
+          AssignSheet(
+            model: model,
+            theme: theme,
+            snippetId: snippet.uuid,
+            onClose: { closeAssignPanel() }
+          )
+          .frame(width: geo.size.width, height: geo.size.height)
+          .background(theme.bg.ignoresSafeArea())
+          .shadow(color: .black.opacity(0.18 * (1 - dismissProgress)), radius: 18, x: -6)
+          .offset(x: panelDragOffset)
+          .simultaneousGesture(
+            DragGesture(minimumDistance: 16, coordinateSpace: .global)
+              .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard dx > 0, dx > abs(dy) * 1.4 else { return }
+                panelDragOffset = dx
+              }
+              .onEnded { value in
+                guard panelDragOffset > 0 else { return }
+                let predicted = value.predictedEndTranslation.width
+                if panelDragOffset > screenW * 0.30 || predicted > screenW * 0.45 {
+                  withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    panelDragOffset = screenW
+                  }
+                  Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 240_000_000)
+                    assigningSnippet = nil
+                    panelDragOffset = 0
+                  }
+                } else {
+                  withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                    panelDragOffset = 0
+                  }
+                }
+              }
+          )
+          .transition(.move(edge: .trailing))
+          .zIndex(10)
+        }
       }
+      .animation(.spring(response: 0.34, dampingFraction: 0.88), value: assigningSnippet?.uuid)
     }
     .animation(.spring(response: 0.28, dampingFraction: 0.85), value: selecting)
     .preferredColorScheme(model.themeName == "System" ? nil : (theme.isDark ? .dark : .light))
@@ -87,9 +156,6 @@ struct BrainHomeView: View {
         initialText: req.text
       )
     }
-    .sheet(item: $assigningSnippet) { snippet in
-      AssignSheet(model: model, theme: theme, snippetId: snippet.uuid)
-    }
     .sheet(isPresented: $settingsPresented) {
       SettingsSheet(model: model, theme: theme)
     }
@@ -106,6 +172,20 @@ struct BrainHomeView: View {
       }
     } message: {
       Text("Permanently delete \(model.archivedSnippets.count) archived item\(model.archivedSnippets.count == 1 ? "" : "s")?")
+    }
+  }
+
+  private func openAssignPanel(for snippet: BrainSnippet) {
+    panelDragOffset = 0
+    withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+      assigningSnippet = snippet
+    }
+  }
+
+  private func closeAssignPanel() {
+    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+      assigningSnippet = nil
+      panelDragOffset = 0
     }
   }
 
@@ -142,6 +222,8 @@ struct BrainHomeView: View {
           .autocorrectionDisabled()
           .font(.system(size: 15))
           .foregroundStyle(theme.fg)
+          .submitLabel(.search)
+          .onSubmit { model.openTopDirectoryMatch() }
         if !model.searchText.isEmpty {
           Button {
             model.searchText = ""
@@ -155,40 +237,6 @@ struct BrainHomeView: View {
       .frame(height: DS.Control.searchHeight)
       .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
       .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
-
-      Button {
-        Task { await model.syncNow() }
-      } label: {
-        ZStack(alignment: .topTrailing) {
-          Group {
-            if model.isSyncing {
-              ProgressView()
-                .controlSize(.small)
-            } else {
-              Image(systemName: "arrow.clockwise")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(theme.fgSecondary)
-            }
-          }
-          .frame(width: DS.Control.iconButton, height: DS.Control.iconButton)
-          .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-          .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
-
-          if model.lastError != nil {
-            Circle()
-              .fill(.red)
-              .frame(width: 8, height: 8)
-              .offset(x: 2, y: -2)
-          } else if model.hasPendingPush && !model.isSyncing {
-            Circle()
-              .fill(theme.accent)
-              .frame(width: 7, height: 7)
-              .offset(x: 2, y: -2)
-          }
-        }
-      }
-      .disabled(model.isSyncing)
-      .accessibilityLabel("Sync now")
 
       Button {
         settingsPresented = true
@@ -219,9 +267,11 @@ struct BrainHomeView: View {
           }
           Button {
             if selecting { exitSelectionMode() }
-            model.activeTab = tab
-            model.selectedEntity = nil
-            if tab == .date { model.daysVisible = 30 }
+            withAnimation(.snappy(duration: 0.22)) {
+              model.activeTab = tab
+              model.selectedEntity = nil
+              if tab == .date { model.daysVisible = 30 }
+            }
           } label: {
             HStack(spacing: DS.Space.xs) {
               Text(tab.title)
@@ -251,7 +301,9 @@ struct BrainHomeView: View {
     HStack {
       Button {
         if selecting { exitSelectionMode() }
-        model.selectedEntity = nil
+        withAnimation(.snappy(duration: 0.22)) {
+          model.selectedEntity = nil
+        }
       } label: {
         HStack(spacing: 6) {
           Image(systemName: "chevron.left")
@@ -297,57 +349,95 @@ struct BrainHomeView: View {
       }
     } else if model.showingDirectory {
       entityDirectory
+        .transition(.opacity)
     } else {
       snippetList
+        .transition(.opacity)
     }
   }
 
   private var entityDirectory: some View {
-    let items = model.directoryEntities()
+    let sections = model.directorySections()
     return GooeyRefreshScrollView(
       accent: theme.accent,
+      bg: theme.bg,
       isRefreshing: model.isSyncing,
       onRefresh: { await model.syncNow() }
     ) {
-      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-        ForEach(items) { entity in
-          let chip = theme.chipColors(for: entity.type)
-          Button {
-            model.selectedEntity = entity
-          } label: {
-            VStack(alignment: .leading, spacing: 6) {
-              Text(entity.name)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(theme.fg)
-                .lineLimit(1)
-              HStack(spacing: 6) {
-                if entity.openThreadCount > 0 {
-                  HStack(spacing: 4) {
-                    Circle().fill(theme.accent).frame(width: 6, height: 6)
-                    Text("\(entity.openThreadCount)")
-                      .font(.system(size: 11, weight: .medium))
-                      .foregroundStyle(theme.accent)
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(sections) { section in
+          VStack(alignment: .leading, spacing: 8) {
+            if let title = section.title {
+              HStack {
+                Text(title.uppercased())
+                  .font(DS.Font.section)
+                  .tracking(0.6)
+                  .foregroundStyle(theme.fgDim)
+                Spacer()
+                Text("\(section.items.count)")
+                  .font(DS.Font.chip)
+                  .foregroundStyle(theme.fgDim)
+              }
+              .padding(.horizontal, 2)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+              ForEach(section.items) { entity in
+                let chip = theme.chipColors(for: entity.type)
+                Button {
+                  withAnimation(.snappy(duration: 0.22)) {
+                    model.selectedEntity = entity
+                  }
+                } label: {
+                  VStack(alignment: .leading, spacing: 6) {
+                    Text(entity.name)
+                      .font(.system(size: 14, weight: .medium))
+                      .foregroundStyle(theme.fg)
+                      .lineLimit(1)
+                    HStack(spacing: 6) {
+                      if entity.openThreadCount > 0 {
+                        HStack(spacing: 4) {
+                          Circle().fill(theme.accent).frame(width: 6, height: 6)
+                          Text("\(entity.openThreadCount)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.accent)
+                        }
+                      }
+                      if entity.latestAt > 0 {
+                        Text(shortDate(Date(timeIntervalSince1970: entity.latestAt / 1000)))
+                          .font(DS.Font.meta)
+                          .monospacedDigit()
+                          .foregroundStyle(theme.fgDim.opacity(0.85))
+                      }
+                      Spacer()
+                      Text("\(entity.snippetCount)")
+                        .font(DS.Font.chip)
+                        .foregroundStyle(chip.fg)
+                        .padding(.horizontal, DS.Space.sm)
+                        .padding(.vertical, 2)
+                        .background(chip.bg, in: Capsule())
+                    }
+                  }
+                  .padding(DS.Space.md)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                  .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
+                  .opacity(section.isArchived ? 0.6 : 1.0)
+                }
+                .contextMenu {
+                  Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                      model.toggleArchiveEntity(entity)
+                    }
+                  } label: {
+                    Label(
+                      entity.isArchived ? "Restore" : "Archive",
+                      systemImage: entity.isArchived ? "arrow.uturn.backward" : "archivebox"
+                    )
                   }
                 }
-                if entity.latestAt > 0 {
-                  Text(shortDate(Date(timeIntervalSince1970: entity.latestAt / 1000)))
-                    .font(DS.Font.meta)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.fgDim.opacity(0.85))
-                }
-                Spacer()
-                Text("\(entity.snippetCount)")
-                  .font(DS.Font.chip)
-                  .foregroundStyle(chip.fg)
-                  .padding(.horizontal, DS.Space.sm)
-                  .padding(.vertical, 2)
-                  .background(chip.bg, in: Capsule())
               }
             }
-            .padding(DS.Space.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).stroke(theme.border, lineWidth: 1))
           }
         }
       }
@@ -360,6 +450,7 @@ struct BrainHomeView: View {
     let computed = model.sections()
     return GooeyRefreshScrollView(
       accent: theme.accent,
+      bg: theme.bg,
       isRefreshing: model.isSyncing,
       onRefresh: { await model.syncNow() }
     ) {
@@ -397,7 +488,7 @@ struct BrainHomeView: View {
                 if selecting {
                   activateSelection(for: snippet)
                 } else {
-                  assigningSnippet = snippet
+                  openAssignPanel(for: snippet)
                 }
               }
               Divider().overlay(theme.border).padding(.leading, 36)
@@ -558,6 +649,12 @@ struct BrainHomeView: View {
             .frame(width: 20, height: 22)
         }
         .accessibilityLabel(isResolved ? "Reopen thread" : "Resolve thread")
+      } else if snippet.kind == .decision {
+        Image(systemName: "checkmark")
+          .font(.system(size: 11, weight: .bold))
+          .foregroundStyle(theme.decisionChip.fg)
+          .frame(width: 20, height: 22)
+          .accessibilityLabel("Decision")
       } else {
         Color.clear.frame(width: 20, height: 1)
       }
@@ -570,26 +667,23 @@ struct BrainHomeView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
 
         HStack(alignment: .center, spacing: 6) {
-          if snippet.kind == .decision || !snippet.tags.isEmpty {
+          let semScore = model.semanticScores[snippet.uuid]
+          if semScore != nil || !snippet.tags.isEmpty {
             FlowChips(spacing: 5) {
-              if snippet.kind == .decision {
-                let dec = theme.decisionChip
-                Button("decision") {
-                  if selecting { activateSelection(for: snippet) }
-                  else { assigningSnippet = snippet }
-                }
-                .font(DS.Font.chip)
-                .foregroundStyle(dec.fg)
-                .padding(.horizontal, DS.Space.sm)
-                .padding(.vertical, 3)
-                .background(dec.bg, in: Capsule())
+              if let score = semScore {
+                Text("\(Int((score * 100).rounded()))% match")
+                  .font(DS.Font.chip)
+                  .foregroundStyle(theme.accent)
+                  .padding(.horizontal, DS.Space.sm)
+                  .padding(.vertical, 3)
+                  .background(theme.accent.opacity(0.14), in: Capsule())
               }
               ForEach(snippet.tags) { tag in
                 let tone = theme.chipColors(for: tag.type)
                 let name = model.entity(for: tag)?.name ?? tag.slug
                 Button(name) {
                   if selecting { activateSelection(for: snippet) }
-                  else { assigningSnippet = snippet }
+                  else { openAssignPanel(for: snippet) }
                 }
                 .font(DS.Font.chip)
                 .foregroundStyle(tone.fg)
@@ -609,6 +703,16 @@ struct BrainHomeView: View {
     }
     .padding(.horizontal, DS.Space.lg)
     .padding(.vertical, DS.Space.md)
+    .overlay(alignment: .leading) {
+      if model.isLeaving(snippet) {
+        Rectangle()
+          .fill(theme.fgDim.opacity(0.45))
+          .frame(width: 2)
+          .padding(.vertical, 6)
+      }
+    }
+    .opacity(model.isLeaving(snippet) ? 0.56 : 1.0)
+    .animation(.easeInOut(duration: 0.16), value: model.isLeaving(snippet))
     .contentShape(Rectangle())
   }
 
@@ -630,7 +734,7 @@ struct BrainHomeView: View {
   }
 }
 
-/// Things 3-inspired subtle horizontal swipe gesture from the right edge that enters
+/// Things 3-inspired subtle horizontal pull-to-the-right gesture that enters
 /// multi-selection mode with a vertically centered right-side indicator (zero line-wrap shift).
 private struct SwipeSelectableRow<Content: View>: View {
   let isSelecting: Bool
@@ -646,20 +750,20 @@ private struct SwipeSelectableRow<Content: View>: View {
   private let triggerThreshold: CGFloat = 62
 
   var body: some View {
-    ZStack(alignment: .trailing) {
-      if !isSelecting && dragOffset < -8 {
-        let progress = min(abs(dragOffset) / triggerThreshold, 1.0)
+    ZStack(alignment: .leading) {
+      if !isSelecting && dragOffset > 8 {
+        let progress = min(dragOffset / triggerThreshold, 1.0)
         Image(systemName: "checkmark.circle.fill")
           .font(.system(size: 20, weight: .medium))
           .foregroundStyle(accent)
           .scaleEffect(0.65 + progress * 0.35)
           .opacity(progress)
-          .padding(.trailing, 18)
+          .padding(.leading, 18)
       }
 
       content()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? hover : .clear)
+        .background(isSelected ? hover : bg)
         .overlay(alignment: .trailing) {
           if isSelecting {
             ZStack {
@@ -683,10 +787,10 @@ private struct SwipeSelectableRow<Content: View>: View {
           guard !isSelecting, !didTrigger else { return }
           let dx = value.translation.width
           let dy = value.translation.height
-          guard dx < 0, abs(dx) > abs(dy) * 2.0 else { return }
-          let rubber = -min(abs(dx) * 0.55, 74)
+          guard dx > 0, dx > abs(dy) * 2.0 else { return }
+          let rubber = min(dx * 0.55, 74)
           dragOffset = rubber
-          if abs(rubber) >= triggerThreshold {
+          if rubber >= triggerThreshold {
             didTrigger = true
             onActivateSelection()
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {

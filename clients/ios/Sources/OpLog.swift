@@ -78,7 +78,7 @@ func slugify(_ input: String) -> String {
   return out
 }
 
-private func shortHexId(chars: Int = 8) -> String {
+private func shortHexId(chars: Int = 16) -> String {
   String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(chars))
 }
 
@@ -113,6 +113,8 @@ struct BrainOp: Codable, Sendable {
   var archivedAt: Double?
   var createdAt: Double?
   var tags: [[String]]?
+  var prefKey: String?
+  var prefValueJson: String?
 
   static func entityUpsert(
     dev: String,
@@ -123,10 +125,11 @@ struct BrainOp: Codable, Sendable {
     role: String? = nil,
     description: String? = nil,
     scope: ProjectScope? = nil,
-    projectStatus: ProjectStatus? = nil
+    projectStatus: ProjectStatus? = nil,
+    archivedAt: Double? = nil
   ) -> BrainOp {
     BrainOp(
-      id: shortHexId(chars: 8),
+      id: shortHexId(),
       ts: ts,
       dev: dev,
       op: "entity.upsert",
@@ -136,7 +139,24 @@ struct BrainOp: Codable, Sendable {
       role: role,
       description: description,
       scope: scope,
-      status: projectStatus?.rawValue
+      status: projectStatus?.rawValue,
+      archivedAt: archivedAt
+    )
+  }
+
+  static func prefSet(
+    dev: String,
+    ts: Double = Date().timeIntervalSince1970 * 1000,
+    key: String,
+    valueJson: String
+  ) -> BrainOp {
+    BrainOp(
+      id: shortHexId(),
+      ts: ts,
+      dev: dev,
+      op: "pref.set",
+      prefKey: key,
+      prefValueJson: valueJson
     )
   }
 
@@ -166,11 +186,11 @@ struct BrainOp: Codable, Sendable {
   }
 
   static func snippetSetBody(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, body: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.setBody", uuid: uuid, body: body)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.setBody", uuid: uuid, body: body)
   }
 
   static func snippetSetKind(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, kind: SnippetKind) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.setKind", uuid: uuid, kind: kind)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.setKind", uuid: uuid, kind: kind)
   }
 
   static func snippetSetStatus(
@@ -181,7 +201,7 @@ struct BrainOp: Codable, Sendable {
     resolvedAt: Double? = nil
   ) -> BrainOp {
     BrainOp(
-      id: shortHexId(chars: 8),
+      id: shortHexId(),
       ts: ts,
       dev: dev,
       op: "snippet.setStatus",
@@ -192,23 +212,23 @@ struct BrainOp: Codable, Sendable {
   }
 
   static func snippetAddTag(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, tag: TagRef) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.addTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.addTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
   }
 
   static func snippetRemoveTag(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String, tag: TagRef) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.removeTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.removeTag", entityType: tag.type, slug: tag.slug, uuid: uuid)
   }
 
   static func snippetArchive(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.archive", uuid: uuid, archivedAt: ts)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.archive", uuid: uuid, archivedAt: ts)
   }
 
   static func snippetUnarchive(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.unarchive", uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.unarchive", uuid: uuid)
   }
 
   static func snippetDelete(dev: String, ts: Double = Date().timeIntervalSince1970 * 1000, uuid: String) -> BrainOp {
-    BrainOp(id: shortHexId(chars: 8), ts: ts, dev: dev, op: "snippet.delete", uuid: uuid)
+    BrainOp(id: shortHexId(), ts: ts, dev: dev, op: "snippet.delete", uuid: uuid)
   }
 }
 
@@ -232,12 +252,14 @@ struct BrainEntity: Identifiable, Hashable, Sendable {
   let description: String?
   let scope: ProjectScope
   let status: ProjectStatus
+  let archivedAt: Double?
   var snippetCount: Int = 0
   var openThreadCount: Int = 0
   var latestAt: Double = 0
 
   var id: String { "\(type.rawValue):\(slug)" }
   var tagRef: TagRef { TagRef(type: type, slug: slug) }
+  var isArchived: Bool { archivedAt != nil }
 }
 
 struct BrainSnippet: Identifiable, Hashable, Sendable {
@@ -259,6 +281,7 @@ struct BrainSnippet: Identifiable, Hashable, Sendable {
 struct MaterializedBrain: Sendable {
   let entities: [BrainEntity]
   let snippets: [BrainSnippet]
+  let prefs: [String: String]
   let opCount: Int
 }
 
@@ -316,13 +339,15 @@ private func parseCompactOp(_ dict: [String: Any], defaultDev: String) -> BrainO
           let id = dict["i"] as? String
     else { return nil }
     let scope = (dict["sc"] as? String).flatMap(ProjectScope.init(rawValue:))
+    let arVal = (dict["ar"] as? NSNumber)?.doubleValue
     return BrainOp(
       id: id, ts: ts, dev: dev, op: "entity.upsert",
       entityType: eType, slug: slug, name: name,
       role: dict["ro"] as? String,
       description: dict["d"] as? String,
       scope: scope,
-      status: dict["st"] as? String
+      status: dict["st"] as? String,
+      archivedAt: arVal
     )
 
   case "ed":
@@ -397,6 +422,23 @@ private func parseCompactOp(_ dict: [String: Any], defaultDev: String) -> BrainO
     guard let id = dict["i"] as? String, let uuid = dict["u"] as? String else { return nil }
     return BrainOp(id: id, ts: ts, dev: dev, op: "snippet.delete", uuid: uuid)
 
+  case "ps":
+    guard let id = dict["i"] as? String, let key = dict["k"] as? String else { return nil }
+    let rawVal = dict["v"]
+    var valJson = "null"
+    if let rawVal, JSONSerialization.isValidJSONObject(rawVal),
+       let data = try? JSONSerialization.data(withJSONObject: rawVal, options: [.sortedKeys]),
+       let str = String(data: data, encoding: .utf8) {
+      valJson = str
+    } else if let str = rawVal as? String,
+              let data = try? JSONEncoder().encode(str),
+              let encoded = String(data: data, encoding: .utf8) {
+      valJson = encoded
+    } else if let num = rawVal as? NSNumber {
+      valJson = num.stringValue
+    }
+    return BrainOp(id: id, ts: ts, dev: dev, op: "pref.set", prefKey: key, prefValueJson: valJson)
+
   default:
     return nil
   }
@@ -439,8 +481,9 @@ func serializeOp(_ op: BrainOp) -> String? {
     dict["n"] = name
     if let ro = op.role, !ro.isEmpty { dict["ro"] = ro }
     if let d = op.description, !d.isEmpty { dict["d"] = d }
-    if let sc = op.scope, sc != .work { dict["sc"] = sc.rawValue }
+    if let sc = op.scope { dict["sc"] = sc.rawValue }
     if let st = op.status, st != "active" { dict["st"] = st }
+    if let ar = op.archivedAt { dict["ar"] = Int64(ar.rounded()) }
 
   case "entity.delete":
     guard let eType = op.entityType, let slug = op.slug else { return nil }
@@ -521,6 +564,19 @@ func serializeOp(_ op: BrainOp) -> String? {
     dict["i"] = op.id
     dict["u"] = uuid
 
+  case "pref.set":
+    guard let key = op.prefKey else { return nil }
+    dict["o"] = "ps"
+    dict["i"] = op.id
+    dict["k"] = key
+    if let jsonStr = op.prefValueJson,
+       let data = jsonStr.data(using: .utf8),
+       let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
+      dict["v"] = obj
+    } else {
+      dict["v"] = NSNull()
+    }
+
   default:
     return nil
   }
@@ -554,6 +610,8 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
     var scopeStamp: Stamp?
     var status: ProjectStatus = .active
     var statusStamp: Stamp?
+    var archivedAt: Double?
+    var archiveStamp: Stamp?
     var latestAt: Double = 0
     var aliveStamp: Stamp?
     var deletedStamp: Stamp?
@@ -585,6 +643,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
 
   var entityMap: [String: EntityAcc] = [:]
   var snippetMap: [String: SnippetAcc] = [:]
+  var prefMap: [String: (valueJson: String, stamp: Stamp)] = [:]
 
   func isNewer(_ cand: Stamp, than cur: Stamp?) -> Bool {
     guard let cur else { return true }
@@ -637,6 +696,10 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
       if let stRaw = op.status, let st = ProjectStatus(rawValue: stRaw), isNewer(stamp, than: acc.statusStamp) {
         acc.status = st
         acc.statusStamp = stamp
+      }
+      if let ar = op.archivedAt, isNewer(stamp, than: acc.archiveStamp) {
+        acc.archivedAt = ar > 0 ? ar : nil
+        acc.archiveStamp = stamp
       }
       entityMap[key] = acc
 
@@ -772,6 +835,12 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
       if isNewer(stamp, than: acc.deletedStamp) { acc.deletedStamp = stamp }
       snippetMap[uuid] = acc
 
+    case "pref.set":
+      guard let key = op.prefKey, let valJson = op.prefValueJson else { continue }
+      if isNewer(stamp, than: prefMap[key]?.stamp) {
+        prefMap[key] = (valJson, stamp)
+      }
+
     default:
       break
     }
@@ -797,6 +866,7 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
         description: acc.description,
         scope: acc.scope,
         status: acc.status,
+        archivedAt: acc.archivedAt,
         latestAt: acc.latestAt
       )
     }
@@ -850,5 +920,6 @@ func reduceOps(_ rawOps: [BrainOp]) -> MaterializedBrain {
     return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
   }
 
-  return MaterializedBrain(entities: entities, snippets: snippets, opCount: unique.count)
+  let prefs = prefMap.mapValues(\.valueJson)
+  return MaterializedBrain(entities: entities, snippets: snippets, prefs: prefs, opCount: unique.count)
 }
