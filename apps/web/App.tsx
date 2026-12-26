@@ -25,6 +25,15 @@ import type {
   SnippetKind,
   ThreadStatus,
 } from '../../packages/core/entities.js'
+import {
+  applyChange,
+  describeChange,
+  invertChange,
+  toUpdatePayload,
+  type SnippetChange,
+  type TagRef,
+} from '../../packages/core/snippet-change.js'
+import { returnToDraft } from './capture-draft.js'
 import { CapturePopover, type DraftTag } from './CapturePopover.js'
 import { useOffline, withSyncTimeout } from './connection.js'
 import { ClusterTabs, SearchBar } from './FilterHeader.js'
@@ -49,64 +58,22 @@ import {
 
 type OptimisticPatch = Partial<SnippetView> & { deleted?: boolean }
 
+type UndoEntry = {
+  snippetId: number
+  change: SnippetChange
+  inverse: SnippetChange
+  saved: Promise<boolean>
+}
+
+type Notice = { text: string; canUndo: boolean }
+
+const MAX_UNDO = 50
+const NOTICE_MS = 6000
+
 const PLURAL_ENTITY: Record<EntityType, string> = {
   person: 'People',
   project: 'Projects',
   topic: 'Topics',
-}
-
-const applyTagChange = (
-  snippet: SnippetView,
-  change: {
-    move?: {
-      from: EntityTag
-      to: { type: EntityType; id?: number; name?: string }
-    }
-    add?: { type: EntityType; id?: number; name?: string }
-    remove?: EntityTag
-  },
-): Partial<SnippetView> => {
-  const next = {
-    people: [...snippet.people],
-    projects: [...snippet.projects],
-    topics: [...snippet.topics],
-  }
-
-  const removeFrom = (type: EntityType, id: number) => {
-    if (type === 'person') next.people = next.people.filter((e) => e.id !== id)
-    else if (type === 'project')
-      next.projects = next.projects.filter((e) => e.id !== id)
-    else next.topics = next.topics.filter((e) => e.id !== id)
-  }
-
-  const addTo = (item: { type: EntityType; id?: number; name?: string }) => {
-    const entry = {
-      id: item.id ?? -Date.now(),
-      name: item.name ?? 'New',
-      slug: (item.name ?? 'new').toLowerCase(),
-    }
-    const list =
-      item.type === 'person'
-        ? next.people
-        : item.type === 'project'
-          ? next.projects
-          : next.topics
-    if (!list.some((e) => e.id === entry.id)) list.push(entry)
-  }
-
-  if (change.remove) removeFrom(change.remove.type, change.remove.id)
-  if (change.add) addTo(change.add)
-  if (change.move) {
-    removeFrom(change.move.from.type, change.move.from.id)
-    addTo(change.move.to)
-  }
-
-  const unassigned =
-    next.people.length === 0 &&
-    next.projects.length === 0 &&
-    next.topics.length === 0
-
-  return { ...next, unassigned }
 }
 
 type TauriWindowApi = {
@@ -161,6 +128,16 @@ const isEditableElement = (target: EventTarget | null): boolean => {
   )
 }
 
+// The label popover keeps its empty filter field focused while labels are
+// toggled, so undo there means the last label, not the text
+const hasOwnUndo = (target: EventTarget | null): boolean =>
+  isEditableElement(target) &&
+  !(
+    target instanceof HTMLInputElement &&
+    target.value === '' &&
+    target.closest('[data-label-popover]')
+  )
+
 export const BrainApp = () => {
   const client = useClient()
   const offline = useOffline()
@@ -176,6 +153,8 @@ export const BrainApp = () => {
   const [showExpandedAll, setShowExpandedAll] = useState(false)
   const [daysVisible, setDaysVisible] = useState(30)
   const [captureOpen, setCaptureOpen] = useState(false)
+  const [captureKey, setCaptureKey] = useState(0)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [focusedId, setFocusedId] = useState<number | null>(null)
@@ -212,6 +191,13 @@ export const BrainApp = () => {
   const settledSeqRef = useRef<Record<number, number>>({})
   const lastFocusSyncRef = useRef(0)
   const syncingRef = useRef(false)
+  const undoStackRef = useRef<UndoEntry[]>([])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   const [themePref, setThemePref] = useState<ThemePreference>(() =>
     loadThemePreference(),
@@ -666,27 +652,77 @@ export const BrainApp = () => {
     })
   }
 
-  const runSnippetUpdate = (
+  const sendChange = (
     snippet: SnippetView,
-    localPatch: OptimisticPatch,
-    callPayload: Parameters<BasedClient['call']>[1],
-  ) => {
+    change: SnippetChange,
+    after: Promise<boolean> = Promise.resolve(true),
+  ): Promise<boolean> => {
     const seq = (optimisticSeqRef.current[snippet.id] ?? 0) + 1
     optimisticSeqRef.current[snippet.id] = seq
+    const patch = applyChange(snippet, change, Date.now())
     setOptimistic((prev) => ({
       ...prev,
-      [snippet.id]: { ...(prev[snippet.id] ?? {}), ...localPatch },
+      [snippet.id]: { ...(prev[snippet.id] ?? {}), ...patch },
     }))
-    void client
-      .call('update-snippet', callPayload as never)
-      .then(() => {
+    return after
+      .then(async (ready) => {
+        if (!ready) {
+          clearOptimistic(snippet.id, seq)
+          return false
+        }
+        await client.call('update-snippet', toUpdatePayload(snippet.id, change))
         settledSeqRef.current[snippet.id] = seq
         setTimeout(() => clearOptimistic(snippet.id, seq), 2500)
+        return true
       })
       .catch((err) => {
         console.warn('update-snippet failed', err)
         clearOptimistic(snippet.id, seq)
+        setNotice({ text: 'Not saved', canUndo: false })
+        return false
       })
+  }
+
+  const updateSnippet = (snippet: SnippetView, change: SnippetChange) => {
+    const inverse = invertChange(snippet, change)
+    const saved = sendChange(snippet, change)
+    if (!inverse) return
+    const entry = { snippetId: snippet.id, change, inverse, saved }
+    undoStackRef.current = [...undoStackRef.current, entry].slice(-MAX_UNDO)
+    setNotice({ text: describeChange(change), canUndo: true })
+    void saved.then((ok) => {
+      if (ok) return
+      undoStackRef.current = undoStackRef.current.filter((e) => e !== entry)
+    })
+  }
+
+  const undoLast = () => {
+    const entry = undoStackRef.current.at(-1)
+    if (!entry) {
+      setNotice({ text: 'Nothing to undo', canUndo: false })
+      return
+    }
+    undoStackRef.current = undoStackRef.current.slice(0, -1)
+    const current = snippets.find((s) => s.id === entry.snippetId)
+    const written = entry.change.body
+    if (
+      !current ||
+      (written !== undefined &&
+        current.body.normalize('NFC') !== written.normalize('NFC'))
+    ) {
+      setNotice({ text: 'Changed since, not undone', canUndo: false })
+      return
+    }
+    void sendChange(current, entry.inverse, entry.saved)
+    setNotice({
+      text: 'Undone',
+      canUndo: undoStackRef.current.length > 0,
+    })
+    requestAnimationFrame(() => {
+      if (document.querySelector(`[data-snippet-id="${current.id}"]`)) {
+        focusRowByKeyboard(current.id)
+      }
+    })
   }
 
   const toggleThread = (snippet: SnippetView) => {
@@ -698,20 +734,13 @@ export const BrainApp = () => {
     if (clusterMode === 'thread' && nextStatus === 'resolved') {
       retainInCurrentView(snippet.id)
     }
-    runSnippetUpdate(
-      snippet,
-      {
-        status: nextStatus,
-        resolvedAt: nextStatus === 'resolved' ? Date.now() : null,
-      },
-      { id: snippet.id, status: nextStatus },
-    )
+    updateSnippet(snippet, { status: nextStatus })
   }
 
-  const moveTag = (
+  const attachTag = (
     snippet: SnippetView,
-    from: EntityTag,
-    to: { type: EntityType; id?: number; name?: string },
+    to: TagRef,
+    change: SnippetChange,
   ) => {
     if (to.id) {
       setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
@@ -719,49 +748,15 @@ export const BrainApp = () => {
     if (clusterMode === 'inbox' && snippet.unassigned) {
       retainInCurrentView(snippet.id)
     }
-    runSnippetUpdate(snippet, applyTagChange(snippet, { move: { from, to } }), {
-      id: snippet.id,
-      move: {
-        from: { type: from.type, id: from.id },
-        to: { type: to.type, ...(to.id ? { id: to.id } : { name: to.name }) },
-      },
-    })
-  }
-
-  const addTag = (
-    snippet: SnippetView,
-    to: { type: EntityType; id?: number; name?: string },
-  ) => {
-    if (to.id) {
-      setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
-    }
-    if (clusterMode === 'inbox' && snippet.unassigned) {
-      retainInCurrentView(snippet.id)
-    }
-    runSnippetUpdate(snippet, applyTagChange(snippet, { add: to }), {
-      id: snippet.id,
-      add: { type: to.type, ...(to.id ? { id: to.id } : { name: to.name }) },
-    })
-  }
-
-  const removeTag = (snippet: SnippetView, tag: EntityTag) => {
-    runSnippetUpdate(snippet, applyTagChange(snippet, { remove: tag }), {
-      id: snippet.id,
-      remove: { type: tag.type, id: tag.id },
-    })
+    updateSnippet(snippet, change)
   }
 
   const toggleArchive = (snippet: SnippetView) => {
-    const nextArchived = !snippet.archivedAt
     const idx = orderedVisibleIds.indexOf(snippet.id)
     const nextId =
       orderedVisibleIds[idx + 1] ?? orderedVisibleIds[idx - 1] ?? null
     setActivePopover(null)
-    runSnippetUpdate(
-      snippet,
-      { archivedAt: nextArchived ? Date.now() : null },
-      { id: snippet.id, archived: nextArchived },
-    )
+    updateSnippet(snippet, { archived: !snippet.archivedAt })
     if (focusedId === snippet.id) setFocusedId(nextId)
   }
 
@@ -773,6 +768,9 @@ export const BrainApp = () => {
   }
 
   const deleteSnippet = (snippet: SnippetView) => {
+    // Undo after a permanent delete would silently revert an older action
+    undoStackRef.current = []
+    setNotice({ text: 'Deleted', canUndo: false })
     setOptimistic((prev) => ({ ...prev, [snippet.id]: { deleted: true } }))
     void client
       .call('delete-snippet', { id: snippet.id })
@@ -800,7 +798,12 @@ export const BrainApp = () => {
           ...(t.id ? { id: t.id } : { name: t.name }),
         })),
       })
-      .catch((err) => console.warn('capture-snippet failed', err))
+      .catch((err) => {
+        console.warn('capture-snippet failed', err)
+        returnToDraft(draft)
+        setCaptureKey((key) => key + 1)
+        setNotice({ text: 'Not saved, kept in New', canUndo: false })
+      })
   }
 
   const upsertEntity = (payload: {
@@ -846,6 +849,20 @@ export const BrainApp = () => {
       ) {
         event.preventDefault()
         searchInputRef.current?.focus()
+        return
+      }
+
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'z' &&
+        !manageOpen &&
+        !captureOpen &&
+        !shortcutsOpen &&
+        !hasOwnUndo(event.target)
+      ) {
+        event.preventDefault()
+        undoLast()
         return
       }
 
@@ -1517,30 +1534,21 @@ export const BrainApp = () => {
                           onClosePopover={() => setActivePopover(null)}
                           onToggleThread={() => toggleThread(snippet)}
                           onEditBody={(body) =>
-                            runSnippetUpdate(
-                              snippet,
-                              { body },
-                              { id: snippet.id, body },
-                            )
+                            updateSnippet(snippet, { body })
                           }
-                          onMoveTag={(from, to) => moveTag(snippet, from, to)}
-                          onAddTag={(to) => addTag(snippet, to)}
-                          onRemoveTag={(tag) => removeTag(snippet, tag)}
+                          onMoveTag={(from, to) =>
+                            attachTag(snippet, to, { move: { from, to } })
+                          }
+                          onAddTag={(to) => attachTag(snippet, to, { add: to })}
+                          onRemoveTag={(tag) =>
+                            updateSnippet(snippet, { remove: tag })
+                          }
                           onFilterTag={pinTag}
                           onChangeKind={(kind) => {
                             if (clusterMode === 'thread' && kind !== 'thread') {
                               retainInCurrentView(snippet.id)
                             }
-                            runSnippetUpdate(
-                              snippet,
-                              {
-                                kind,
-                                ...(kind !== 'thread'
-                                  ? { status: 'open', resolvedAt: null }
-                                  : {}),
-                              },
-                              { id: snippet.id, kind },
-                            )
+                            updateSnippet(snippet, { kind })
                           }}
                           onToggleArchive={() => toggleArchive(snippet)}
                           onDelete={() =>
@@ -1611,8 +1619,35 @@ export const BrainApp = () => {
             justifyContent: 'space-between',
           }}
         >
-          <span style={{ fontSize: 12, color: 'var(--fg-dim)' }}>
-            {footerStatus}
+          <span role="status" style={{ fontSize: 12, color: 'var(--fg-dim)' }}>
+            {notice && !offline ? (
+              <>
+                {notice.text}
+                {notice.canUndo && (
+                  <>
+                    {' · '}
+                    <styled.button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={undoLast}
+                      style={{
+                        padding: 0,
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--fg-secondary)',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        '&:hover': { color: 'var(--fg)' },
+                      }}
+                    >
+                      ⌘Z undo
+                    </styled.button>
+                  </>
+                )}
+              </>
+            ) : (
+              footerStatus
+            )}
           </span>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <styled.button
@@ -1712,6 +1747,7 @@ export const BrainApp = () => {
 
       {captureOpen && (
         <CapturePopover
+          key={captureKey}
           initialTags={captureInitialTags}
           allEntities={allEntities}
           onSubmit={captureSnippet}

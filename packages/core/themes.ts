@@ -367,6 +367,29 @@ const deriveChip = (
   }
 }
 
+const contrast = (a: string, b: string): number => {
+  const luminance = (hex: string) => {
+    const [r, g, bl] = hexToRgb(hex).map((v) => {
+      const c = v / 255
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    }) as [number, number, number]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+  }
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [
+    number,
+    number,
+  ]
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const readable = (color: string, theme: ThemeConfig, min: number): string => {
+  let out = color
+  for (let i = 1; i <= 50 && contrast(out, theme.bg) < min; i++) {
+    out = mixHex(color, theme.fg, i / 50)
+  }
+  return out
+}
+
 export const themeToCssVars = (theme: ThemeConfig): Record<string, string> => {
   const isDark = theme.appearance === 'dark'
   const person = deriveChip(theme.chips.person, theme)
@@ -383,8 +406,8 @@ export const themeToCssVars = (theme: ThemeConfig): Record<string, string> => {
     '--border': theme.border,
     '--border-strong': theme.borderStrong,
     '--fg': theme.fg,
-    '--fg-secondary': theme.fgSecondary,
-    '--fg-dim': theme.fgDim,
+    '--fg-secondary': readable(theme.fgSecondary, theme, 5.5),
+    '--fg-dim': readable(theme.fgDim, theme, 4.5),
     '--accent': theme.accent,
     '--accent-bg': mixHex(theme.accent, theme.bg, isDark ? 0.76 : 0.86),
     '--accent-fg': isDark ? theme.bg : '#FFFFFF',

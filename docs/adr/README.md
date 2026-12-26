@@ -26,6 +26,7 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0018](./0018-batch-capture-mcp-and-agent-plugin.md)                | Batch capture over MCP, no silent entity creation, `update_snippets`, and the agent plugin in `plugin/`              | Accepted               | 2026-12-13 | MCP & Agents      |
 | [ADR-0019](./0019-keep-the-full-op-log.md)                              | Keep the full op log: no compaction, read-only cursor, crash-safe apply, byte-limited pushes                         | Accepted               | 2026-12-25 | Architecture      |
 | [ADR-0020](./0020-this-mac-only-and-daily-log-backups.md)               | Serve only this Mac, connect by page host, daily log backups, and startup retry                                      | Accepted               | 2026-12-25 | Runtime & Desktop |
+| [ADR-0021](./0021-undo-and-kept-drafts.md)                              | `Cmd+Z` undoes the last snippet change, and a new capture stays a draft until it is saved                            | Accepted               | 2026-12-26 | UI & UX           |
 
 ## How we track ADRs
 

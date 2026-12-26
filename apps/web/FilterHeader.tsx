@@ -11,6 +11,7 @@ import {
   type EntityTag,
 } from '../../packages/core/brain-view.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
+import { pointerMoved } from './use-dismiss.js'
 
 const MODE_META: Record<ClusterMode, { key: string; label: string }> = {
   inbox: { key: '1', label: 'Inbox' },
@@ -219,6 +220,7 @@ export const SearchBar = ({
 
       {parsed.isTagActive && (
         <div
+          data-tag-list
           style={{
             position: 'absolute',
             left: 0,
@@ -251,7 +253,10 @@ export const SearchBar = ({
                 <styled.button
                   key={`${entity.type}:${entity.id}`}
                   type="button"
-                  onMouseEnter={() => setSelectedSuggestionIndex(idx)}
+                  data-selected={selected || undefined}
+                  onMouseMove={(e) => {
+                    if (pointerMoved(e)) setSelectedSuggestionIndex(idx)
+                  }}
                   onClick={() => {
                     onPinTag({
                       id: entity.id,
@@ -277,7 +282,6 @@ export const SearchBar = ({
                     fontSize: 13,
                     textAlign: 'left',
                     cursor: 'pointer',
-                    '&:hover': { background: 'var(--surface-hover)' },
                   }}
                 >
                   <span
@@ -302,7 +306,7 @@ export const SearchBar = ({
                     </span>
                   </span>
                   <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>
-                    {idx === 0 ? 'Enter to pin · ' : ''}
+                    {selected ? 'Enter to pin · ' : ''}
                     {entity.count}
                   </span>
                 </styled.button>

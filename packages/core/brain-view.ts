@@ -351,7 +351,7 @@ export const buildEntityDirectory = (
   for (const snippet of snippets) {
     if (snippet.archivedAt) continue
     const refs = entityRefsForMode(snippet, type)
-    const ts = Math.max(snippet.updatedAt ?? 0, snippet.createdAt ?? 0)
+    const ts = snippet.createdAt ?? 0
     const isOpenThread = snippet.kind === 'thread' && snippet.status === 'open'
     for (const ref of refs) {
       countByEntity.set(ref.id, (countByEntity.get(ref.id) ?? 0) + 1)
@@ -377,10 +377,7 @@ export const buildEntityDirectory = (
     ...entity,
     count: countByEntity.get(entity.id) ?? entity.count,
     openThreadCount: openThreadsByEntity.get(entity.id) ?? 0,
-    latestAt: Math.max(
-      latestByEntity.get(entity.id) ?? 0,
-      entity.updatedAt ?? 0,
-    ),
+    latestAt: latestByEntity.get(entity.id) ?? 0,
   }))
 
   if (!rawQuery.trim()) {

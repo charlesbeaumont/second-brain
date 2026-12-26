@@ -37,4 +37,9 @@ All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come
    - `j`/`k`/`↑`/`↓` takes precedence over a stationary mouse pointer and scrolls the focused row smoothly into view with sticky-header clearance (`scrollMarginTop`).
    - Pressing `l` opens a mixed-entity checklist popover where typing + `Enter` toggles tags on/off while staying open until `Esc` (`Space` also toggles the highlighted label when the field is empty). `Esc` closes a row popover wherever the focus is. Clicking an existing right-aligned chip opens the quick Move / + Add / Remove / Filter popover.
 6. **Fade content, never the row:** A row that is leaving the view fades its text and chips only, with no side bar. Its popovers stay fully opaque and on top.
-7. **Honest connection state:** Without a connection to the helper, the footer and empty lists say `Disconnected` and the Sync button is disabled. A spinner only runs while a sync is actually in progress.
+7. **Finished threads are dimmed once:** Their text uses the dim color and nothing on top of it. Theme colors are lifted when applied so dim text has at least 4.5:1 contrast with the background, also in custom themes.
+8. **Row menus stay in the window:** They open below the row, or above it when there is no room below, and scroll inside when neither side fits.
+9. **One highlight per list:** Keyboard and mouse share it, and only a mouse that actually moves takes it over.
+10. **`Cmd+Z` undoes the last change to a snippet** (archive, resolve, kind, labels, wording). The footer confirms it briefly. A new capture stays as a draft until it is saved, and `Esc` closes one layer at a time (ADR-0021).
+11. **Card dates are the date of the last snippet**, never of the last sync or edit.
+12. **Honest connection state:** Without a connection to the helper, the footer and empty lists say `Disconnected` and the Sync button is disabled. A spinner only runs while a sync is actually in progress.
