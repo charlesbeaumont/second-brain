@@ -254,10 +254,10 @@ export const SnippetRow = ({
     activePopover?.kind === 'meta' && activePopover.snippetId === snippet.id
 
   // Fading the row itself would trap its popovers in a faded stacking context
-  const contentFade = {
-    opacity: leaving ? 0.56 : 1,
+  const fade = (on: boolean) => ({
+    opacity: on ? 0.56 : 1,
     transition: 'opacity 140ms ease',
-  }
+  })
 
   const resizeTextarea = (el: HTMLTextAreaElement) => {
     el.style.height = '0px'
@@ -323,7 +323,7 @@ export const SnippetRow = ({
           gap: 10,
           flex: 1,
           minWidth: 0,
-          ...contentFade,
+          ...fade(leaving && !isResolved),
         }}
       >
         {isThread ? (
@@ -520,7 +520,6 @@ export const SnippetRow = ({
           gap: 5,
           flexShrink: 0,
           maxWidth: '45%',
-          ...contentFade,
         }}
       >
         {typeof semanticScore === 'number' && (
@@ -550,7 +549,7 @@ export const SnippetRow = ({
                 if (e.altKey) onFilterTag(tag)
                 else onOpenChipPopover(tag)
               }}
-              style={{ background: tone.bg, color: tone.fg }}
+              style={{ background: tone.bg, color: tone.fg, ...fade(leaving) }}
             >
               {tag.name}
             </ChipButton>

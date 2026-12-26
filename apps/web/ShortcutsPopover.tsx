@@ -19,6 +19,7 @@ const SHORTCUTS: ReadonlyArray<{ keys: string; label: string }> = [
   { keys: 'r', label: 'Resolve thread' },
   { keys: 'a', label: 'Archive / restore' },
   { keys: '⌘⌫', label: 'Archive / delete' },
+  { keys: '⌘Z', label: 'Undo' },
   { keys: 'Esc', label: 'Close / clear' },
 ]
 

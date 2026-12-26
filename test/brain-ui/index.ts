@@ -1,4 +1,7 @@
 import type { BasedTestFunction } from '@based'
+import { choosePlacement } from '../../apps/web/use-placement.js'
+import { buildEntityDirectory } from '../../packages/core/brain-view.js'
+import { THEME_PRESETS, themeToCssVars } from '../../packages/core/themes.js'
 import {
   parseThemePreference,
   resolveActiveTheme,
@@ -1130,6 +1133,245 @@ export default (async (based, t) => {
       } finally {
         await p8.close()
       }
+    },
+  )
+
+  await t.test(
+    'a new note survives Escape, which first closes the label list, and is gone once captured',
+    async () => {
+      const draft = `${run} draft that must survive`
+      const p9 = await based.browser.open(url)
+      try {
+        await p9.waitFor('SnippetRow')
+        await p9.press('body', 'c')
+        await p9.type('CapturePopover textarea', draft)
+        await p9.click('CapturePopover button', 'decision')
+        await p9.type('CapturePopover input', `Nora ${run}`)
+        await p9.waitFor('CapturePopover button', `Nora ${run}`)
+        await p9.press('CapturePopover input', 'Escape')
+        await p9.until(
+          ({ select }, name: string) =>
+            select('CapturePopover').length === 1 &&
+            select('CapturePopover button', name).length === 0,
+          'Escape closes only the label list',
+          `Nora ${run}`,
+        )
+        await p9.press('CapturePopover input', 'Escape')
+        await p9.until(
+          ({ select }) => select('CapturePopover').length === 0,
+          'second Escape closes the window',
+        )
+
+        await p9.goto(url)
+        await p9.waitFor('SnippetRow')
+        await p9.press('body', 'c')
+        await p9.until(
+          ({ select }, text: string) =>
+            (select('CapturePopover textarea')[0] as HTMLTextAreaElement)
+              ?.value === text,
+          'draft is back, even after a reload',
+          draft,
+        )
+        await p9.click('CapturePopover button', 'Capture')
+        const saved = await t.until(
+          based.query('snippets', { q: 'must survive' }),
+          (rows) => rows.some((r) => r.body === draft),
+          'draft captured',
+        )
+        t.equal(saved.find((r) => r.body === draft)?.kind, 'decision')
+        await p9.press('body', 'c')
+        const reopened = await p9.exec(
+          ({ select }) =>
+            (select('CapturePopover textarea')[0] as HTMLTextAreaElement).value,
+        )
+        t.equal(reopened, '')
+      } finally {
+        await p9.exec(({ window }) => window.localStorage.clear())
+        await p9.close()
+      }
+    },
+  )
+
+  await t.test(
+    'a capture the server refuses goes back to the draft with its text intact',
+    async () => {
+      const draft = `${run} refused capture`
+      const p12 = await based.browser.open(url)
+      try {
+        await p12.waitFor('SnippetRow')
+        await p12.exec(({ window }, body: string) => {
+          window.localStorage.setItem(
+            'second-brain:capture-draft:v1',
+            JSON.stringify({
+              body,
+              kind: 'thought',
+              tags: [{ key: 'bad', type: 'topic', name: '!!!' }],
+            }),
+          )
+        }, draft)
+        await p12.press('body', 'c')
+        await p12.click('CapturePopover button', 'Capture')
+        await p12.waitFor('footer', 'Not saved, kept in New')
+        await p12.press('body', 'c')
+        const kept = await p12.exec(
+          ({ select }) =>
+            (select('CapturePopover textarea')[0] as HTMLTextAreaElement).value,
+        )
+        t.equal(kept, draft)
+      } finally {
+        await p12.exec(({ window }) => window.localStorage.clear())
+        await p12.close()
+      }
+    },
+  )
+
+  await t.test(
+    'a finished thread is dimmed once, and dim text is readable in every theme',
+    async () => {
+      const luminance = (hex: string) =>
+        [1, 3, 5]
+          .map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+          .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+          .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0)
+      for (const theme of THEME_PRESETS) {
+        const vars = themeToCssVars(theme)
+        const ratio = (name: string) => {
+          const [a, b] = [luminance(vars[name]!), luminance(vars['--bg']!)]
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+        }
+        t.ok(ratio('--fg-dim') >= 4.5, `${theme.name} dim`)
+        t.ok(
+          ratio('--fg-secondary') > ratio('--fg-dim'),
+          `${theme.name} keeps its order`,
+        )
+      }
+
+      const marker = `${run} thread to finish`
+      await based.call('capture-snippet', { body: marker, kind: 'thread' })
+      const p10 = await based.browser.open(url)
+      try {
+        await p10.waitFor('SnippetRow', marker)
+        await p10.click('ClusterTabs button', 'Threads')
+        await p10.exec(({ select }, target: string) => {
+          ;(select('SnippetRow', target)[0] as HTMLElement).click()
+        }, marker)
+        await p10.press('body', 'r')
+        await p10.waitFor('[data-leaving="true"]', marker)
+        const faded = await p10.exec(({ select, stylesOf }, target: string) => {
+          const css = (el: Element) =>
+            [
+              ...stylesOf(el as HTMLElement).map((r) => r.css),
+              el.getAttribute('style') ?? '',
+            ].join(';')
+          const row = select('[data-leaving="true"]', target)[0]!
+          let count = 0
+          for (const leaf of [
+            row.querySelector('[data-snippet-body]')!,
+            row.querySelector('[data-snippet-date]')!,
+          ]) {
+            for (let el: Element | null = leaf; el; el = el.parentElement) {
+              const value = /(?:^|[;{\s])opacity:\s*([\d.]+)/.exec(css(el))?.[1]
+              if (value !== undefined && Number(value) < 1) count++
+            }
+          }
+          return count
+        }, marker)
+        t.equal(faded, 0)
+      } finally {
+        await p10.close()
+      }
+    },
+  )
+
+  await t.test(
+    'a row menu opens upwards when there is no room below and never leaves the window',
+    async () => {
+      t.deepEqual(choosePlacement(200, 330, 760), {
+        side: 'below',
+        maxHeight: 516,
+      })
+      t.equal(choosePlacement(600, 330, 760).side, 'above')
+      for (let top = 60; top < 760; top += 20) {
+        for (const viewport of [400, 760]) {
+          if (top > viewport) continue
+          const { side, maxHeight } = choosePlacement(top, 330, viewport)
+          if (side === 'below') t.ok(top + 36 + maxHeight <= viewport)
+          else t.ok(top + 4 - maxHeight >= 0)
+        }
+      }
+    },
+  )
+
+  await t.test('the # list has one highlight, and Enter picks it', async () => {
+    const p11 = await based.browser.open(url)
+    try {
+      await p11.waitFor('SnippetRow')
+      await p11.type('SearchBar input', `#${run}`)
+      await p11.until(
+        ({ select }) => select('SearchBar [data-selected]').length === 1,
+        'one row highlighted',
+      )
+      await p11.press('SearchBar input', 'ArrowDown')
+      const state = await p11.exec(({ select, stylesOf }) => {
+        const rows = select('SearchBar button').filter((b) =>
+          b.closest('[data-tag-list]'),
+        ) as HTMLElement[]
+        return {
+          index: rows.findIndex((r) => r.hasAttribute('data-selected')),
+          hoverRules: rows
+            .flatMap((r) => stylesOf(r))
+            .filter((r) => r.selector.includes(':hover')).length,
+          hint: rows.findIndex((r) => r.textContent?.includes('Enter to pin')),
+          name: rows[1]?.querySelector('span span')?.textContent ?? '',
+        }
+      })
+      t.equal(state.index, 1)
+      t.equal(state.hint, 1)
+      t.equal(state.hoverRules, 0)
+      await p11.press('SearchBar input', 'Enter')
+      await p11.waitFor('SearchBar button', state.name)
+    } finally {
+      await p11.close()
+    }
+  })
+
+  await t.test(
+    'a card shows the date of its last note, not of the last sync or edit',
+    async () => {
+      const noted = 1_700_000_000_000
+      const project = {
+        id: 1,
+        type: 'project' as const,
+        name: 'Billing',
+        slug: 'billing',
+        count: 1,
+        updatedAt: Date.now(),
+      }
+      const [withNote, empty] = buildEntityDirectory(
+        [
+          { ...project, id: 2, name: 'Empty', slug: 'empty', count: 0 },
+          project,
+        ],
+        [
+          {
+            id: 9,
+            body: 'x',
+            kind: 'thought',
+            status: 'open',
+            resolvedAt: null,
+            archivedAt: null,
+            unassigned: false,
+            createdAt: noted,
+            updatedAt: Date.now(),
+            people: [],
+            projects: [{ id: 1, name: 'Billing', slug: 'billing' }],
+            topics: [],
+          },
+        ],
+        'project',
+      )
+      t.equal(withNote?.latestAt, noted)
+      t.equal(empty?.latestAt, 0)
     },
   )
 }) satisfies BasedTestFunction

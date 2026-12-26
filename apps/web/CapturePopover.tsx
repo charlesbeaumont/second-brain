@@ -7,6 +7,11 @@ import {
   type EntityTag,
 } from '../../packages/core/brain-view.js'
 import type { EntityType, SnippetKind } from '../../packages/core/entities.js'
+import {
+  clearCaptureDraft,
+  loadCaptureDraft,
+  saveCaptureDraft,
+} from './capture-draft.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
 
 export type DraftTag = {
@@ -44,22 +49,31 @@ export const CapturePopover = ({
   onSubmit,
   onClose,
 }: CapturePopoverProps) => {
-  const [body, setBody] = useState('')
-  const [kind, setKind] = useState<SnippetKind>('thought')
+  const [draft] = useState(loadCaptureDraft)
+  const [body, setBody] = useState(draft?.body ?? '')
+  const [kind, setKind] = useState<SnippetKind>(draft?.kind ?? 'thought')
   const [tagQuery, setTagQuery] = useState('')
-  const [tags, setTags] = useState<DraftTag[]>(() =>
-    initialTags.map((tag) => ({
-      key: `${tag.type}:${tag.id}`,
-      type: tag.type,
-      id: tag.id,
-      name: tag.name,
-    })),
+  const [tags, setTags] = useState<DraftTag[]>(
+    () =>
+      draft?.tags ??
+      initialTags.map((tag) => ({
+        key: `${tag.type}:${tag.id}`,
+        type: tag.type,
+        id: tag.id,
+        name: tag.name,
+      })),
   )
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
-    textareaRef.current?.focus()
+    const el = textareaRef.current
+    el?.focus()
+    el?.setSelectionRange(el.value.length, el.value.length)
   }, [])
+
+  useEffect(() => {
+    saveCaptureDraft({ body, kind, tags })
+  }, [body, kind, tags])
 
   const selectedKeys = new Set(tags.map((t) => t.key))
   const suggestions = tagQuery.trim()
@@ -70,8 +84,8 @@ export const CapturePopover = ({
 
   const submit = () => {
     if (!body.trim()) return
+    clearCaptureDraft()
     onSubmit({ body, kind, tags })
-    setBody('')
     onClose()
   }
 
@@ -94,7 +108,8 @@ export const CapturePopover = ({
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation()
-            onClose()
+            if (tagQuery) setTagQuery('')
+            else onClose()
           }
         }}
         style={{

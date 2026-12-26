@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { styled } from '@based'
 import type { SnippetKind, ThreadStatus } from '../../packages/core/entities.js'
 import { useDismiss } from './use-dismiss.js'
+import { usePlacement } from './use-placement.js'
 
 export type KindPopoverProps = {
   kind: SnippetKind
@@ -42,6 +43,7 @@ export const KindPopover = ({
   const rootRef = useRef<HTMLDivElement>(null)
 
   useDismiss(rootRef, onClose)
+  const placement = usePlacement(rootRef)
 
   return (
     <div
@@ -50,7 +52,8 @@ export const KindPopover = ({
       style={{
         position: 'absolute',
         right: 10,
-        top: 36,
+        ...placement,
+        overflowY: 'auto',
         width: 210,
         background: 'var(--surface)',
         border: '1px solid var(--border-strong)',

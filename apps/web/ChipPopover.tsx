@@ -9,7 +9,8 @@ import {
 } from '../../packages/core/brain-view.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
 import type { MruTagMap } from './mru-store.js'
-import { useDismiss } from './use-dismiss.js'
+import { pointerMoved, useDismiss } from './use-dismiss.js'
+import { usePlacement } from './use-placement.js'
 
 const suggestionCache = new Map<string, EntityTag[]>()
 
@@ -94,7 +95,7 @@ export const ChipPopover = ({
   })
 
   useEffect(() => {
-    inputRef.current?.focus()
+    inputRef.current?.focus({ preventScroll: true })
   }, [])
 
   useEffect(() => {
@@ -127,6 +128,7 @@ export const ChipPopover = ({
   }, [client, sourceTag, snippetBody])
 
   useDismiss(rootRef, onClose)
+  const placement = usePlacement(rootRef)
 
   const attachedByKey = new Map<string, EntityTag>()
   for (const tag of currentTags) attachedByKey.set(`${tag.type}:${tag.id}`, tag)
@@ -241,6 +243,7 @@ export const ChipPopover = ({
   return (
     <div
       ref={rootRef}
+      data-label-popover
       onMouseDown={(e) => {
         if (e.target !== inputRef.current) e.preventDefault()
       }}
@@ -281,7 +284,9 @@ export const ChipPopover = ({
       style={{
         position: 'absolute',
         right: 10,
-        top: 36,
+        ...placement,
+        display: 'flex',
+        flexDirection: 'column',
         width: 280,
         background: 'var(--surface)',
         border: '1px solid var(--border-strong)',
@@ -304,6 +309,7 @@ export const ChipPopover = ({
         }
         style={{
           width: '100%',
+          flexShrink: 0,
           padding: '9px 12px',
           border: 'none',
           borderBottom: '1px solid var(--border)',
@@ -321,6 +327,7 @@ export const ChipPopover = ({
             display: 'flex',
             alignItems: 'center',
             flexWrap: 'wrap',
+            flexShrink: 0,
             gap: 5,
             padding: '6px 10px',
             borderBottom: '1px solid var(--border)',
@@ -368,6 +375,8 @@ export const ChipPopover = ({
         ref={listRef}
         style={{
           position: 'relative',
+          flex: '1 1 auto',
+          minHeight: 0,
           maxHeight: 260,
           overflowY: 'auto',
           padding: '4px 0px',
@@ -385,7 +394,9 @@ export const ChipPopover = ({
                 type="button"
                 data-chip-option-index={idx}
                 aria-pressed={checked}
-                onMouseEnter={() => setSelectedIndex(idx)}
+                onMouseMove={(e) => {
+                  if (pointerMoved(e)) setSelectedIndex(idx)
+                }}
                 onClick={() => toggleChecklistEntity(entity)}
                 style={{
                   width: '100%',
@@ -403,7 +414,6 @@ export const ChipPopover = ({
                   fontSize: 12,
                   textAlign: 'left',
                   cursor: 'pointer',
-                  '&:hover': { background: 'var(--surface-hover)' },
                 }}
               >
                 <span
@@ -465,7 +475,9 @@ export const ChipPopover = ({
             <div
               key={key}
               data-chip-option-index={idx}
-              onMouseEnter={() => setSelectedIndex(idx)}
+              onMouseMove={(e) => {
+                if (pointerMoved(e)) setSelectedIndex(idx)
+              }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -624,6 +636,8 @@ export const ChipPopover = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            flexShrink: 0,
+            marginTop: 'auto',
             padding: '6px 10px',
             borderTop: '1px solid var(--border)',
             background: 'var(--bg)',
@@ -634,7 +648,13 @@ export const ChipPopover = ({
           <span>Enter or Space toggle · Escape done</span>
         </div>
       ) : (
-        <div style={{ borderTop: '1px solid var(--border)' }}>
+        <div
+          style={{
+            flexShrink: 0,
+            marginTop: 'auto',
+            borderTop: '1px solid var(--border)',
+          }}
+        >
           <styled.button
             type="button"
             onClick={() => {

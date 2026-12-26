@@ -150,7 +150,6 @@ export const EntityPickerView = ({
                 <span
                   style={{
                     fontSize: 10.5,
-                    opacity: 0.78,
                     fontVariantNumeric: 'tabular-nums',
                     flexShrink: 0,
                   }}

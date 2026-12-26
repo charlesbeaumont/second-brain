@@ -1,4 +1,14 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import {
+  useEffect,
+  useRef,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+} from 'react'
+
+// A list that opens or scrolls under a resting pointer also fires mouse events;
+// those must not steal the keyboard's highlight
+export const pointerMoved = (event: ReactMouseEvent): boolean =>
+  event.movementX !== 0 || event.movementY !== 0
 
 // Escape is caught on the way down, so it closes the popover even when the
 // search bar or another field holds the focus
