@@ -60,7 +60,7 @@ One warm local **Based** runtime is the single source of truth; three thin clien
 - **Type anywhere / `/`**: Focuses the cluster/tag filter bar (`<1ms` in memory). `Esc` clears.
 - **`Cmd+F`**: Opens the separate compact Find bar for searching wording inside snippet bodies.
 - **`m` (Manage popover)**: Manage `People`, `Projects`, `Topics`, `Threads`, `Inbox`, and JSON `Theme` presets (`Ember Dark/Light`, `Catppuccin Latte/Mocha`, `Things Paper`, `Claude Warm`, `Rosé Pine Dawn/Moon`, `Nord Soft`, plus custom JSON editor).
-- **Click any right-aligned chip**: Opens an inline popover to **Move** (replace clicked chip), **+ Add**, **Remove**, or **Filter >** (`Option+Click` filters directly).
+- **Click any label**: Opens the same checklist as `l`, with that label on top and `Filter by ...` in the footer (`Option+Click` filters directly).
 - **Row shortcuts**: `j`/`k` move, `c` inline capture, `l` edit labels, `t` change kind, `r` resolve/reopen thread, `Cmd+Z` undo the last change.
 
 ---

@@ -158,7 +158,13 @@ const renderMarkdownBody = (text: string, query: string): ReactNode => {
 }
 
 export type ActivePopover =
-  | { kind: 'chip'; snippetId: number; tag: EntityTag | null }
+  | {
+      kind: 'chip'
+      snippetId: number
+      tag: EntityTag | null
+      openedAs: SnippetView
+      groupKey?: string
+    }
   | { kind: 'meta'; snippetId: number }
   | null
 
@@ -166,7 +172,6 @@ export type SnippetRowProps = {
   snippet: SnippetView
   focused: boolean
   today: number
-  startsDay: boolean
   leaving?: boolean
   scrollMarginTop: number
   findQuery: string
@@ -182,10 +187,6 @@ export type SnippetRowProps = {
   onClosePopover: () => void
   onToggleThread: () => void
   onEditBody: (body: string) => void
-  onMoveTag: (
-    from: EntityTag,
-    to: { type: EntityType; id?: number; name?: string },
-  ) => void
   onAddTag: (to: { type: EntityType; id?: number; name?: string }) => void
   onRemoveTag: (tag: EntityTag) => void
   onFilterTag: (tag: EntityTag) => void
@@ -198,7 +199,6 @@ export const SnippetRow = ({
   snippet,
   focused,
   today,
-  startsDay,
   leaving = false,
   scrollMarginTop,
   findQuery,
@@ -214,7 +214,6 @@ export const SnippetRow = ({
   onClosePopover,
   onToggleThread,
   onEditBody,
-  onMoveTag,
   onAddTag,
   onRemoveTag,
   onFilterTag,
@@ -575,7 +574,7 @@ export const SnippetRow = ({
           whiteSpace: 'nowrap',
         }}
       >
-        {startsDay || focused ? formatDay(snippet.createdAt, today) : ''}
+        {formatDay(snippet.createdAt, today)}
       </span>
 
       {chipPopoverOpen && (
@@ -586,7 +585,6 @@ export const SnippetRow = ({
           currentTags={allTags}
           allEntities={allEntities}
           mruTags={mruTags}
-          onMove={onMoveTag}
           onAdd={onAddTag}
           onRemove={onRemoveTag}
           onFilter={onFilterTag}

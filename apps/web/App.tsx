@@ -514,7 +514,24 @@ export const BrainApp = () => {
 
   const retainedIdSet = new Set(retainedIds)
 
-  const filtered = filterSnippets(snippets, {
+  // A row keeps the place its labels gave it until the label list closes
+  const openedAs =
+    activePopover?.kind === 'chip' ? activePopover.openedAs : null
+  const placedSnippets = openedAs
+    ? snippets.map((s) =>
+        s.id === openedAs.id
+          ? {
+              ...s,
+              people: openedAs.people,
+              projects: openedAs.projects,
+              topics: openedAs.topics,
+              unassigned: openedAs.unassigned,
+            }
+          : s,
+      )
+    : snippets
+
+  const filtered = filterSnippets(placedSnippets, {
     clusterMode,
     searchQuery,
     pinnedTags,
@@ -540,7 +557,7 @@ export const BrainApp = () => {
     semanticHits.length > 0 &&
     !showDirectory
   ) {
-    const byId = new Map(snippets.map((s) => [s.id, s]))
+    const byId = new Map(placedSnippets.map((s) => [s.id, s]))
     const candidateSnippets: SnippetView[] = []
     for (const hit of semanticHits) {
       if (exactIds.has(hit.id)) continue
@@ -575,6 +592,12 @@ export const BrainApp = () => {
         pinnedThreadMap,
         retainedIdSet,
       )
+
+  const popoverGroupKey =
+    (activePopover?.kind === 'chip' && activePopover.groupKey) ||
+    clusters.find((group) =>
+      group.items.some((i) => i.id === activePopover?.snippetId),
+    )?.key
 
   const orderedVisibleIds = [
     ...new Set(clusters.flatMap((group) => group.items.map((i) => i.id))),
@@ -757,18 +780,14 @@ export const BrainApp = () => {
     updateSnippet(snippet, { status: nextStatus })
   }
 
-  const attachTag = (
-    snippet: SnippetView,
-    to: TagRef,
-    change: SnippetChange,
-  ) => {
+  const attachTag = (snippet: SnippetView, to: TagRef) => {
     if (to.id) {
       setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
     }
     if (clusterMode === 'inbox' && snippet.unassigned) {
       retainInCurrentView(snippet.id)
     }
-    updateSnippet(snippet, change)
+    updateSnippet(snippet, { add: to })
   }
 
   const toggleArchive = (snippet: SnippetView) => {
@@ -1090,6 +1109,7 @@ export const BrainApp = () => {
           kind: 'chip',
           snippetId: activeSnippet.id,
           tag: null,
+          openedAs: activeSnippet,
         })
         return
       }
@@ -1504,8 +1524,11 @@ export const BrainApp = () => {
                   </styled.button>
 
                   <div>
-                    {group.items.map((snippet, idx) => {
-                      const previous = group.items[idx - 1]
+                    {group.items.map((placed) => {
+                      const snippet =
+                        placed.id === openedAs?.id
+                          ? (snippets.find((s) => s.id === placed.id) ?? placed)
+                          : placed
                       const isLeaving =
                         (clusterMode === 'inbox' && !snippet.unassigned) ||
                         (clusterMode === 'thread' &&
@@ -1517,11 +1540,6 @@ export const BrainApp = () => {
                           snippet={snippet}
                           focused={focusedId === snippet.id}
                           today={today}
-                          startsDay={
-                            !previous ||
-                            startOfLocalDay(previous.createdAt ?? 0) !==
-                              startOfLocalDay(snippet.createdAt ?? 0)
-                          }
                           leaving={isLeaving}
                           scrollMarginTop={headerHeight + 48}
                           findQuery={searchQuery}
@@ -1538,7 +1556,9 @@ export const BrainApp = () => {
                           }
                           allEntities={allEntities}
                           mruTags={mruTags}
-                          activePopover={activePopover}
+                          activePopover={
+                            group.key === popoverGroupKey ? activePopover : null
+                          }
                           onFocus={() => setFocusedId(snippet.id)}
                           onPointerMove={(x, y) =>
                             handleRowPointerMove(snippet.id, x, y)
@@ -1548,6 +1568,8 @@ export const BrainApp = () => {
                               kind: 'chip',
                               snippetId: snippet.id,
                               tag,
+                              openedAs: snippet,
+                              groupKey: group.key,
                             })
                           }
                           onOpenMetaPopover={() =>
@@ -1561,10 +1583,7 @@ export const BrainApp = () => {
                           onEditBody={(body) =>
                             updateSnippet(snippet, { body })
                           }
-                          onMoveTag={(from, to) =>
-                            attachTag(snippet, to, { move: { from, to } })
-                          }
-                          onAddTag={(to) => attachTag(snippet, to, { add: to })}
+                          onAddTag={(to) => attachTag(snippet, to)}
                           onRemoveTag={(tag) =>
                             updateSnippet(snippet, { remove: tag })
                           }
