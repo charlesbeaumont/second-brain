@@ -1054,4 +1054,82 @@ export default (async (based, t) => {
       }
     },
   )
+
+  await t.test(
+    'tagging an Inbox item fades only its content, Space toggles, and Escape closes the popover from any field',
+    async () => {
+      const marker = `${run} Inbox item for popover`
+      const item = await based.call('capture-snippet', {
+        body: marker,
+        kind: 'thought',
+      })
+      const p8 = await based.browser.open(url)
+      try {
+        await p8.waitFor('SnippetRow', marker)
+        await p8.click('ClusterTabs button', 'Inbox')
+        await p8.click('SnippetRow button[aria-label="Change kind"]')
+        await p8.waitFor('KindPopover')
+        await p8.press('SearchBar input', 'Escape')
+        await p8.until(
+          ({ select }) => select('KindPopover').length === 0,
+          'Escape in the search bar closes the kind popover',
+        )
+
+        await p8.exec(({ select }, target: string) => {
+          ;(select('SnippetRow', target)[0] as HTMLElement).click()
+        }, marker)
+        await p8.press('body', 'l')
+        await p8.waitFor('ChipPopover')
+        await p8.press('ChipPopover input', ' ')
+        await t.until(
+          based.db.query('snippet', item.id).include('unassigned'),
+          (n) => n?.unassigned === false,
+          'Space toggled the highlighted label',
+        )
+        await p8.waitFor('[data-leaving="true"] ChipPopover')
+
+        const state = await p8.exec(({ select, stylesOf }) => {
+          const css = (el: Element) =>
+            [
+              ...stylesOf(el as HTMLElement).map((r) => r.css),
+              el.getAttribute('style') ?? '',
+            ].join(';')
+          const opacity = (el: Element) =>
+            Number(/(?:^|[;{\s])opacity:\s*([\d.]+)/.exec(css(el))?.[1] ?? 1)
+          const popover = select('ChipPopover')[0] as HTMLElement
+          let fading = 0
+          for (let el: Element | null = popover; el; el = el.parentElement) {
+            if (opacity(el) < 1) fading++
+          }
+          const row = select('[data-leaving="true"]')[0] as HTMLElement
+          return {
+            fading,
+            bar: css(row).includes('inset'),
+            contentOpacity: opacity(row.firstElementChild!),
+            done: Array.from(popover.querySelectorAll('button')).filter(
+              (b) => b.textContent === 'Done',
+            ).length,
+            hint: popover.textContent?.includes(
+              'Enter or Space toggle · Escape done',
+            ),
+          }
+        })
+        t.deepEqual(state, {
+          fading: 0,
+          bar: false,
+          contentOpacity: 0.56,
+          done: 0,
+          hint: true,
+        })
+
+        await p8.press('SearchBar input', 'Escape')
+        await p8.until(
+          ({ select }) => select('ChipPopover').length === 0,
+          'Escape in the search bar closes the label popover',
+        )
+      } finally {
+        await p8.close()
+      }
+    },
+  )
 }) satisfies BasedTestFunction

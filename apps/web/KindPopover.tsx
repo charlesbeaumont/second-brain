@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { styled } from '@based'
 import type { SnippetKind, ThreadStatus } from '../../packages/core/entities.js'
+import { useDismiss } from './use-dismiss.js'
 
 export type KindPopoverProps = {
   kind: SnippetKind
@@ -40,15 +41,7 @@ export const KindPopover = ({
 }: KindPopoverProps) => {
   const rootRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        onClose()
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
-  }, [onClose])
+  useDismiss(rootRef, onClose)
 
   return (
     <div

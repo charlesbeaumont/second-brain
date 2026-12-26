@@ -35,5 +35,6 @@ All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come
 5. **Keyboard precedence, zero hover jump, & multi-toggle tagging (`l`):**
    - Hovering/focusing a row never mounts extra chips (zero height jump); existing chips stay right-aligned.
    - `j`/`k`/`↑`/`↓` takes precedence over a stationary mouse pointer and scrolls the focused row smoothly into view with sticky-header clearance (`scrollMarginTop`).
-   - Pressing `l` opens a mixed-entity checklist popover where typing + `Enter` toggles tags on/off while staying open until `Esc`. Clicking an existing right-aligned chip opens the quick Move / + Add / Remove / Filter popover.
-6. **Honest connection state:** Without a connection to the helper, the footer and empty lists say `Disconnected` and the Sync button is disabled. A spinner only runs while a sync is actually in progress.
+   - Pressing `l` opens a mixed-entity checklist popover where typing + `Enter` toggles tags on/off while staying open until `Esc` (`Space` also toggles the highlighted label when the field is empty). `Esc` closes a row popover wherever the focus is. Clicking an existing right-aligned chip opens the quick Move / + Add / Remove / Filter popover.
+6. **Fade content, never the row:** A row that is leaving the view fades its text and chips only, with no side bar. Its popovers stay fully opaque and on top.
+7. **Honest connection state:** Without a connection to the helper, the footer and empty lists say `Disconnected` and the Sync button is disabled. A spinner only runs while a sync is actually in progress.
