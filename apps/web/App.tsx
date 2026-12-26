@@ -35,7 +35,7 @@ import {
   type SnippetChange,
   type TagRef,
 } from '../../packages/core/snippet-change.js'
-import { THEME_PRESETS } from '../../packages/core/themes.js'
+import { familyOf, THEME_PRESETS } from '../../packages/core/themes.js'
 import { returnToDraft } from './capture-draft.js'
 import { CapturePopover, type DraftTag } from './CapturePopover.js'
 import { CommandMenu, type Command, type CommandGroup } from './CommandMenu.js'
@@ -57,6 +57,7 @@ import {
   parseThemePreference,
   resolveActiveTheme,
   saveThemePreference,
+  systemPreference,
   type ThemePreference,
 } from './theme-store.js'
 
@@ -1262,11 +1263,9 @@ export const BrainApp = () => {
             hint: themePref.mode === 'system' ? 'active' : undefined,
             searchOnly: true,
             run: () =>
-              updateThemePreference({
-                mode: 'system',
-                lightName: 'Ember Light',
-                darkName: 'Ember Dark',
-              }),
+              updateThemePreference(
+                systemPreference(familyOf(activeTheme) ?? 'Matcha'),
+              ),
           },
           ...THEME_PRESETS.map((theme) => ({
             id: `theme:${theme.name}`,
@@ -2068,7 +2067,6 @@ export const BrainApp = () => {
           }}
           onUpsertEntity={upsertEntity}
           onDeleteEntity={deleteEntity}
-          onFilterTag={pinTag}
           onChangeThemePreference={updateThemePreference}
           onClose={() => setManageOpen(false)}
         />

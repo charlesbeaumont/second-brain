@@ -60,7 +60,7 @@ One warm local **Based** runtime is the single source of truth; three thin clien
 - **Type anywhere / `/`**: Focuses the cluster/tag filter bar (`<1ms` in memory). `Esc` clears.
 - **`Cmd+K`**: Opens the command menu (ADR-0024).
 - **`Cmd+F`**: Focuses the search bar.
-- **`m` (Manage popover)**: Manage `People`, `Projects`, `Topics`, `Threads`, `Inbox`, and JSON `Theme` presets (`Ember Dark/Light`, `Catppuccin Latte/Mocha`, `Things Paper`, `Claude Warm`, `Rosé Pine Dawn/Moon`, `Nord Soft`, plus custom JSON editor).
+- **`m` (Settings)**: `Labels`, `Appearance` (`Matcha`, `Washi`, `Nami`, each light and dark), and `Sync` (ADR-0026).
 - **Click any label**: Opens the same checklist as `l`, with that label on top and `Filter by ...` in the footer (`Option+Click` filters directly).
 - **Row shortcuts**: `j`/`k` move, `c` inline capture, `l` edit labels, `t` change kind, `r` resolve/reopen thread, `Cmd+Z` undo the last change.
 

@@ -28,7 +28,7 @@
 - **Local-first & instant (`< 5 ms`):** Backed by an embedded Based graph DB on Mac (`~/Library/Application Support/SecondBrain/db`), keeping queries, search, and inline edits instantaneous and offline-capable.
 - **Verbatim capture & 3-entity taxonomy:** Flat stream of unbounded snippets tagged across `People`, `Projects`, and `Topics`, with quiet radar dots (`●` open / `○` resolved) on `thread` items and a Things-style **Logbook** archive.
 - **Hybrid lexical + vector search:** Instant keyword & `/tag` filtering combined with bilingual semantic recall via Based `vector` + OpenRouter embeddings (vectors stay local on Mac).
-- **15 built-in themes + JSON editor:** Includes Japanese-inspired palettes (`Washi Bengara`, `Kyoto Matcha`, `Kanagawa Wave`, `Kanagawa Lotus`) alongside `Ember`, `Linear Dark`, `Tokyo Night`, `Catppuccin`, `Rosé Pine`, `Things Paper`, and `Claude Warm`.
+- **Three Japanese theme families:** `Matcha`, `Washi`, and `Nami`, each with a light and a dark version, plus custom theme JSON.
 - **Delta sync over Cloudflare D1:** Compact v2 op-CRDT synced across Mac & iOS via a personal Cloudflare Worker + D1 SQLite (`cloud/sync-worker/`, `$0/mo` free tier).
 - **Native macOS & iOS apps:** Self-contained `/Applications/Second Brain.app` (Tauri v2, `<30 ms` menu-bar wake, Twin Mind woodblock icon) and zero-dependency Swift 6 / SwiftUI iPhone app (`clients/ios/`) with Share Sheet extension, Quick Action, App Intent, Things-style swipe-to-select bulk bar, and custom sticky teardrop pull-to-refresh.
 - **MCP Server + Inline MCP Apps UI:** Local stdio/HTTP MCP server (`clients/mcp/`) exposing 7 tools and an interactive inline card (`ui://second-brain/app.html`) for Claude Desktop.
