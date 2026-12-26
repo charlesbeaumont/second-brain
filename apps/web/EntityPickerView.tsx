@@ -1,8 +1,9 @@
 import type { RefObject } from 'react'
 import { styled } from '@based'
-import type {
-  DirectoryItem,
-  EntityTag,
+import {
+  formatDay,
+  type DirectoryItem,
+  type EntityTag,
 } from '../../packages/core/brain-view.js'
 import type { EntityType } from '../../packages/core/entities.js'
 import { chipTone } from './Chip.js'
@@ -13,16 +14,9 @@ const PLURAL_LABEL: Record<EntityType, string> = {
   topic: 'Topics',
 }
 
-const formatShortDate = (ts: number): string => {
-  if (!ts) return ''
-  const d = new Date(ts)
-  const sameYear = d.getFullYear() === new Date().getFullYear()
-  const base = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  return sameYear ? base : `${base} '${String(d.getFullYear()).slice(-2)}`
-}
-
 export type EntityPickerViewProps = {
   type: EntityType
+  today: number
   emptyLabel: string | null
   items: DirectoryItem[]
   focusedIndex: number
@@ -35,6 +29,7 @@ export type EntityPickerViewProps = {
 
 export const EntityPickerView = ({
   type,
+  today,
   emptyLabel,
   items,
   focusedIndex,
@@ -84,7 +79,7 @@ export const EntityPickerView = ({
           justifyContent: 'space-between',
           gap: 10,
           padding: '10px 12px',
-          borderRadius: 9,
+          borderRadius: 10,
           border: isFocused
             ? '1px solid var(--accent)'
             : '1px solid var(--border)',
@@ -149,7 +144,7 @@ export const EntityPickerView = ({
               {item.latestAt > 0 && (
                 <span
                   style={{
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontVariantNumeric: 'tabular-nums',
                     flexShrink: 0,
                   }}
@@ -158,8 +153,8 @@ export const EntityPickerView = ({
                   (!hasScopeSplit &&
                     (item.type === 'project' || item.type === 'topic') &&
                     item.scope === 'personal')
-                    ? `· ${formatShortDate(item.latestAt)}`
-                    : formatShortDate(item.latestAt)}
+                    ? `· ${formatDay(item.latestAt, today)}`
+                    : formatDay(item.latestAt, today)}
                 </span>
               )}
             </div>
@@ -221,10 +216,8 @@ export const EntityPickerView = ({
   } as const
 
   const sectionHeaderStyle = {
-    fontSize: 11,
-    fontWeight: 600,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase' as const,
+    fontSize: 12,
+    fontWeight: 500,
     color: 'var(--fg-dim)',
     margin: '16px 0px 8px',
   }
@@ -241,10 +234,8 @@ export const EntityPickerView = ({
       >
         <span
           style={{
-            fontSize: 11,
-            fontWeight: 600,
-            letterSpacing: 0.6,
-            textTransform: 'uppercase',
+            fontSize: 12,
+            fontWeight: 500,
             color: 'var(--fg-secondary)',
           }}
         >
@@ -257,7 +248,7 @@ export const EntityPickerView = ({
           style={{
             padding: '3px 8px',
             borderRadius: 6,
-            border: '1px solid var(--border)',
+            border: 'none',
             background: 'transparent',
             color: 'var(--fg-secondary)',
             fontSize: 11,

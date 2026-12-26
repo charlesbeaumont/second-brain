@@ -15,7 +15,7 @@ import {
   THEME_PRESETS,
   type ThemeConfig,
 } from '../../packages/core/themes.js'
-import { chipTone } from './Chip.js'
+import { TypeLabel } from './Chip.js'
 import type { ThemePreference } from './theme-store.js'
 
 type ManageTab = 'settings' | 'taxonomy' | 'appearance'
@@ -102,7 +102,7 @@ const smallBtnStyle = {
 const controlStyle = {
   height: 30,
   padding: '0px 8px',
-  borderRadius: 7,
+  borderRadius: 6,
   border: '1px solid var(--border)',
   background: 'var(--bg)',
   color: 'var(--fg)',
@@ -315,7 +315,7 @@ export const ManagePopover = ({
           flexDirection: 'column',
           background: 'var(--surface)',
           border: '1px solid var(--border-strong)',
-          borderRadius: 12,
+          borderRadius: 10,
           boxShadow: 'var(--shadow-popover)',
           overflow: 'hidden',
         }}
@@ -332,9 +332,7 @@ export const ManagePopover = ({
           <span
             style={{
               fontSize: 12,
-              fontWeight: 600,
-              letterSpacing: 0.6,
-              textTransform: 'uppercase',
+              fontWeight: 500,
               color: 'var(--fg-secondary)',
             }}
           >
@@ -372,7 +370,7 @@ export const ManagePopover = ({
                 }}
                 style={{
                   padding: '5px 11px',
-                  borderRadius: 7,
+                  borderRadius: 6,
                   border: 'none',
                   background: active ? 'var(--surface-active)' : 'transparent',
                   color: active ? 'var(--fg)' : 'var(--fg-secondary)',
@@ -490,7 +488,7 @@ export const ManagePopover = ({
                       style={{
                         width: '100%',
                         padding: '6px 10px',
-                        borderRadius: 7,
+                        borderRadius: 6,
                         border: '1px solid var(--border)',
                         background: 'var(--surface)',
                         color: 'var(--fg)',
@@ -507,7 +505,7 @@ export const ManagePopover = ({
                         style={{
                           flex: 1,
                           padding: '6px 10px',
-                          borderRadius: 7,
+                          borderRadius: 6,
                           border: '1px solid var(--border)',
                           background: 'var(--surface)',
                           color: 'var(--fg)',
@@ -540,7 +538,7 @@ export const ManagePopover = ({
                         style={{
                           flex: 1,
                           padding: '6px 10px',
-                          borderRadius: 7,
+                          borderRadius: 6,
                           border: '1px solid var(--border)',
                           background: 'var(--surface)',
                           color: 'var(--fg)',
@@ -685,7 +683,7 @@ export const ManagePopover = ({
                       style={{
                         flex: 1,
                         padding: '6px 10px',
-                        borderRadius: 7,
+                        borderRadius: 6,
                         border: '1px solid var(--border)',
                         background: 'var(--surface)',
                         color: 'var(--fg)',
@@ -800,7 +798,7 @@ export const ManagePopover = ({
                       gap: 4,
                       height: 30,
                       padding: '0px 10px',
-                      borderRadius: 7,
+                      borderRadius: 6,
                       border: 'none',
                       background: 'var(--accent)',
                       color: 'var(--accent-fg)',
@@ -959,7 +957,7 @@ export const ManagePopover = ({
                   style={{
                     marginBottom: 10,
                     padding: '10px 12px',
-                    borderRadius: 9,
+                    borderRadius: 10,
                     background: 'var(--bg)',
                     border: '1px solid var(--border-strong)',
                     display: 'flex',
@@ -1035,7 +1033,6 @@ export const ManagePopover = ({
                 {visibleEntities.map((entity) => {
                   const key = `${entity.type}:${entity.id}`
                   const isEditing = editingKey === key
-                  const tone = chipTone(entity.type)
 
                   if (isEditing) {
                     return (
@@ -1047,7 +1044,7 @@ export const ManagePopover = ({
                           gap: 6,
                           minHeight: 44,
                           padding: '6px 10px',
-                          borderRadius: 8,
+                          borderRadius: 6,
                           background: 'var(--bg)',
                           border: '1px solid var(--border-strong)',
                         }}
@@ -1159,7 +1156,7 @@ export const ManagePopover = ({
                         gap: 10,
                         minHeight: 44,
                         padding: '6px 10px',
-                        borderRadius: 8,
+                        borderRadius: 6,
                         background: 'var(--bg)',
                         border: '1px solid var(--border)',
                       }}
@@ -1173,19 +1170,7 @@ export const ManagePopover = ({
                           flex: 1,
                         }}
                       >
-                        <span
-                          style={{
-                            padding: '1px 7px',
-                            borderRadius: 999,
-                            background: tone.bg,
-                            color: tone.fg,
-                            fontSize: 10,
-                            fontWeight: 600,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {ENTITY_LABEL[entity.type]}
-                        </span>
+                        <TypeLabel type={entity.type} />
                         <styled.button
                           type="button"
                           onClick={() => {
@@ -1313,7 +1298,7 @@ export const ManagePopover = ({
                   gap: 10,
                   marginBottom: 14,
                   padding: '8px 10px',
-                  borderRadius: 8,
+                  borderRadius: 6,
                   background: 'var(--bg)',
                   border: '1px solid var(--border)',
                   flexWrap: 'wrap',
@@ -1429,7 +1414,7 @@ export const ManagePopover = ({
                         flexDirection: 'column',
                         gap: 8,
                         padding: 10,
-                        borderRadius: 9,
+                        borderRadius: 10,
                         border: selected
                           ? '1px solid var(--accent)'
                           : '1px solid var(--border)',
@@ -1516,10 +1501,8 @@ export const ManagePopover = ({
                 >
                   <span
                     style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      letterSpacing: 0.5,
-                      textTransform: 'uppercase',
+                      fontSize: 12,
+                      fontWeight: 500,
                       color: 'var(--fg-secondary)',
                     }}
                   >
@@ -1559,7 +1542,7 @@ export const ManagePopover = ({
                     width: '100%',
                     height: 170,
                     padding: 10,
-                    borderRadius: 8,
+                    borderRadius: 6,
                     border: '1px solid var(--border-strong)',
                     background: 'var(--bg)',
                     color: 'var(--fg)',

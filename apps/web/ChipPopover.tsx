@@ -7,7 +7,7 @@ import {
   type EntitySummary,
   type EntityTag,
 } from '../../packages/core/brain-view.js'
-import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
+import { chipTone, ENTITY_TYPE_LABELS, TypeLabel } from './Chip.js'
 import type { MruTagMap } from './mru-store.js'
 import { pointerMoved, useDismiss } from './use-dismiss.js'
 import { usePlacement } from './use-placement.js'
@@ -383,7 +383,6 @@ export const ChipPopover = ({
         }}
       >
         {visible.map((entity, idx) => {
-          const tone = chipTone(entity.type)
           const key = `${entity.type}:${entity.id}`
           const checked = attachedByKey.has(key)
 
@@ -454,19 +453,7 @@ export const ChipPopover = ({
                     {entity.name}
                   </span>
                 </span>
-                <span
-                  style={{
-                    padding: '1px 6px',
-                    borderRadius: 999,
-                    background: tone.bg,
-                    color: tone.fg,
-                    fontSize: 10,
-                    fontWeight: 500,
-                    flexShrink: 0,
-                  }}
-                >
-                  {ENTITY_TYPE_LABELS[entity.type]}
-                </span>
+                <TypeLabel type={entity.type} />
               </styled.button>
             )
           }
@@ -521,18 +508,7 @@ export const ChipPopover = ({
                 >
                   {entity.name}
                 </span>
-                <span
-                  style={{
-                    padding: '1px 6px',
-                    borderRadius: 999,
-                    background: tone.bg,
-                    color: tone.fg,
-                    fontSize: 10,
-                    fontWeight: 500,
-                  }}
-                >
-                  {ENTITY_TYPE_LABELS[entity.type]}
-                </span>
+                <TypeLabel type={entity.type} />
               </styled.button>
               {!checked && (
                 <styled.button

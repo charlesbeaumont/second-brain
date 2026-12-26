@@ -16,28 +16,69 @@ export const chipTone = (type: EntityType): { bg: string; fg: string } => {
   return { bg: 'var(--chip-topic-bg)', fg: 'var(--chip-topic-fg)' }
 }
 
-export const ChipButton = ({
-  style,
-  ...rest
-}: Omit<ComponentProps<'button'>, 'ref'>) => (
-  <styled.button
-    {...rest}
+const Dot = ({ type }: { type: EntityType }) => (
+  <span
     style={{
-      display: 'inline-flex',
-      alignItems: 'center',
-      gap: 4,
-      padding: '2px 8px',
+      width: 6,
+      height: 6,
       borderRadius: 999,
-      border: 'none',
-      fontSize: 11,
-      fontWeight: 500,
-      lineHeight: 1.4,
-      whiteSpace: 'nowrap',
-      cursor: 'pointer',
-      '&:hover': {
-        filter: 'brightness(0.95)',
-      },
-      ...style,
+      flexShrink: 0,
+      background: chipTone(type).fg,
     }}
   />
 )
+
+export const TypeLabel = ({ type }: { type: EntityType }) => (
+  <span
+    style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 5,
+      flexShrink: 0,
+      color: 'var(--fg-dim)',
+      fontSize: 11,
+      fontWeight: 400,
+    }}
+  >
+    <Dot type={type} />
+    {ENTITY_TYPE_LABELS[type]}
+  </span>
+)
+
+export const ChipButton = ({
+  type,
+  bright,
+  style,
+  children,
+  ...rest
+}: Omit<ComponentProps<'button'>, 'ref' | 'type'> & {
+  type: EntityType
+  bright: boolean
+}) => {
+  const tone = chipTone(type)
+  return (
+    <styled.button
+      {...rest}
+      type="button"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 5,
+        height: 21,
+        padding: '0px 6px',
+        borderRadius: 999,
+        border: 'none',
+        background: 'transparent',
+        color: bright ? 'var(--fg)' : 'var(--fg-secondary)',
+        fontSize: 12,
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+        '&:hover': { background: tone.bg, color: tone.fg },
+        ...style,
+      }}
+    >
+      <Dot type={type} />
+      {children}
+    </styled.button>
+  )
+}

@@ -13,6 +13,7 @@ import {
   filterSnippets,
   parseSearchInput,
   sliceDateWindow,
+  startOfLocalDay,
   type ClusterMode,
   type EntitySummary,
   type EntityTag,
@@ -328,6 +329,25 @@ export const BrainApp = () => {
   const headerRef = useRef<HTMLElement>(null)
   const directoryGridRef = useRef<HTMLDivElement>(null)
   const [headerHeight, setHeaderHeight] = useState(110)
+  const [scrolled, setScrolled] = useState(false)
+  const [today, setToday] = useState(() => startOfLocalDay(Date.now()))
+
+  useEffect(() => {
+    const refresh = () => setToday(startOfLocalDay(Date.now()))
+    const timer = window.setInterval(refresh, 60_000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
 
   useEffect(() => {
     const el = headerRef.current
@@ -1167,6 +1187,7 @@ export const BrainApp = () => {
             zIndex: 25,
             background: 'var(--bg)',
             paddingTop: 32,
+            borderBottom: `1px solid ${scrolled ? 'var(--border)' : 'transparent'}`,
           }}
         >
           <SearchBar
@@ -1214,8 +1235,7 @@ export const BrainApp = () => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: '10px 0px 8px',
-                borderBottom: '1px solid var(--border)',
+                padding: '4px 10px 8px 0px',
               }}
             >
               <div
@@ -1234,8 +1254,8 @@ export const BrainApp = () => {
                     gap: 5,
                     padding: '4px 8px',
                     borderRadius: 6,
-                    border: '1px solid var(--border)',
-                    background: 'var(--surface)',
+                    border: 'none',
+                    background: 'transparent',
                     color: 'var(--fg-secondary)',
                     fontSize: 12,
                     cursor: 'pointer',
@@ -1262,6 +1282,7 @@ export const BrainApp = () => {
         {showDirectory && entityMode ? (
           <EntityPickerView
             type={entityMode}
+            today={today}
             emptyLabel={loadingLabel}
             items={directoryItems}
             focusedIndex={Math.min(
@@ -1320,7 +1341,7 @@ export const BrainApp = () => {
                       justifyContent: 'space-between',
                       gap: 10,
                       padding: '8px 12px',
-                      borderRadius: 9,
+                      borderRadius: 10,
                       border: '1px solid var(--border-strong)',
                       background: 'var(--surface)',
                       fontSize: 12,
@@ -1379,7 +1400,7 @@ export const BrainApp = () => {
                     style={{
                       width: '100%',
                       padding: '9px 14px',
-                      borderRadius: 9,
+                      borderRadius: 10,
                       border: '1px solid var(--border)',
                       background: 'var(--surface)',
                       color: 'var(--fg-secondary)',
@@ -1447,14 +1468,11 @@ export const BrainApp = () => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      padding: '14px 10px 6px',
+                      padding: '16px 10px 6px',
                       border: 'none',
-                      borderBottom: '1px solid var(--border)',
                       color: 'var(--fg-secondary)',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      letterSpacing: 0.6,
-                      textTransform: 'uppercase',
+                      fontSize: 12,
+                      fontWeight: 500,
                       cursor: group.entityType ? 'pointer' : 'default',
                       '&:hover': { color: 'var(--fg)' },
                     }}
@@ -1472,21 +1490,22 @@ export const BrainApp = () => {
                           style={{
                             color: 'var(--fg-dim)',
                             fontWeight: 400,
-                            textTransform: 'none',
-                            letterSpacing: 0,
                           }}
                         >
                           {group.subtitle}
                         </span>
                       )}
                     </span>
-                    <span style={{ color: 'var(--fg-dim)', fontWeight: 500 }}>
-                      {group.items.length}
-                    </span>
+                    {group.entityType && (
+                      <span style={{ color: 'var(--fg-dim)', fontWeight: 400 }}>
+                        {group.items.length}
+                      </span>
+                    )}
                   </styled.button>
 
-                  <div style={{ paddingTop: 4 }}>
-                    {group.items.map((snippet) => {
+                  <div>
+                    {group.items.map((snippet, idx) => {
+                      const previous = group.items[idx - 1]
                       const isLeaving =
                         (clusterMode === 'inbox' && !snippet.unassigned) ||
                         (clusterMode === 'thread' &&
@@ -1497,6 +1516,12 @@ export const BrainApp = () => {
                           key={`${group.key}:${snippet.id}`}
                           snippet={snippet}
                           focused={focusedId === snippet.id}
+                          today={today}
+                          startsDay={
+                            !previous ||
+                            startOfLocalDay(previous.createdAt ?? 0) !==
+                              startOfLocalDay(snippet.createdAt ?? 0)
+                          }
                           leaving={isLeaving}
                           scrollMarginTop={headerHeight + 48}
                           findQuery={searchQuery}
@@ -1577,7 +1602,7 @@ export const BrainApp = () => {
                   onClick={() => setDaysVisible(dateSlice.nextDaysStep)}
                   style={{
                     padding: '7px 16px',
-                    borderRadius: 8,
+                    borderRadius: 6,
                     border: '1px solid var(--border-strong)',
                     background: 'var(--surface)',
                     color: 'var(--fg-secondary)',
@@ -1606,14 +1631,13 @@ export const BrainApp = () => {
           bottom: 0,
           zIndex: 25,
           background: 'var(--bg)',
-          borderTop: '1px solid var(--border)',
         }}
       >
         <div
           style={{
             maxWidth: 860,
             margin: '0px auto',
-            padding: '8px 24px',
+            padding: '8px 27px 8px 34px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -1665,7 +1689,7 @@ export const BrainApp = () => {
                 justifyContent: 'center',
                 width: 30,
                 height: 30,
-                borderRadius: 7,
+                borderRadius: 6,
                 border: 'none',
                 background: 'transparent',
                 color:
@@ -1699,7 +1723,7 @@ export const BrainApp = () => {
                 justifyContent: 'center',
                 width: 30,
                 height: 30,
-                borderRadius: 7,
+                borderRadius: 6,
                 border: 'none',
                 background: manageOpen
                   ? 'var(--surface-active)'
@@ -1726,7 +1750,7 @@ export const BrainApp = () => {
                 justifyContent: 'center',
                 width: 30,
                 height: 30,
-                borderRadius: 7,
+                borderRadius: 6,
                 border: 'none',
                 background: shortcutsOpen
                   ? 'var(--surface-active)'

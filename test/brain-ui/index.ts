@@ -1,6 +1,10 @@
 import type { BasedTestFunction } from '@based'
 import { choosePlacement } from '../../apps/web/use-placement.js'
-import { buildEntityDirectory } from '../../packages/core/brain-view.js'
+import {
+  buildEntityDirectory,
+  formatDay,
+  startOfLocalDay,
+} from '../../packages/core/brain-view.js'
 import { THEME_PRESETS, themeToCssVars } from '../../packages/core/themes.js'
 import {
   parseThemePreference,
@@ -1372,6 +1376,86 @@ export default (async (based, t) => {
       )
       t.equal(withNote?.latestAt, noted)
       t.equal(empty?.latestAt, 0)
+    },
+  )
+
+  await t.test('days read as Today, Yesterday, a weekday, or a date', () => {
+    const now = new Date(2026, 11, 26, 0, 5).getTime()
+    const at = (y: number, m: number, d: number, h = 23) =>
+      formatDay(new Date(y, m, d, h, 50).getTime(), now)
+    t.equal(at(2026, 11, 26, 0), 'Today')
+    t.equal(at(2026, 11, 25), 'Yesterday')
+    t.equal(at(2026, 11, 24), 'Thursday')
+    t.equal(at(2026, 11, 20), 'Sunday')
+    t.equal(at(2026, 11, 19), 'Dec 19')
+    t.equal(at(2025, 11, 26), "Dec 26 '25")
+    t.equal(formatDay(null, now), '')
+  })
+
+  await t.test(
+    'each day is shown once, on the highlighted row too, and moves on after midnight',
+    async () => {
+      const mark = `dayline ${run}`
+      const noon = startOfLocalDay(Date.now() - 3 * day) + day / 2
+      for (const [name, capturedAt] of [
+        ['oldest', noon - day],
+        ['second', noon],
+        ['first', noon + 60_000],
+      ] as const) {
+        await based.call('capture-snippet', {
+          body: `${mark} ${name}`,
+          kind: 'thought',
+          topics: [topicA.id],
+          capturedAt,
+        })
+      }
+      await page.goto(url)
+      await page.waitFor('SnippetRow', `${mark} oldest`)
+
+      const dates = () =>
+        page.exec(
+          ({ select }, rows) =>
+            rows.map(
+              (text) =>
+                select('SnippetRow', text)[0]?.querySelector(
+                  '[data-snippet-date]',
+                )?.textContent ?? 'missing',
+            ),
+          ['first', 'second', 'oldest'].map((name) => `${mark} ${name}`),
+        )
+      const weekday = formatDay(noon, Date.now())
+      const dayBefore = formatDay(noon - day, Date.now())
+      t.deepEqual(await dates(), [weekday, '', dayBefore])
+
+      await page.exec(({ select }, text) => {
+        select('SnippetRow', text)[0]?.dispatchEvent(
+          new MouseEvent('mousemove', {
+            bubbles: true,
+            clientX: 40,
+            clientY: 40,
+          }),
+        )
+      }, `${mark} second`)
+      await page.until(
+        ({ select }, text, expected) =>
+          select('SnippetRow', text)[0]?.querySelector('[data-snippet-date]')
+            ?.textContent === expected,
+        'the highlighted row shows its own date',
+        `${mark} second`,
+        weekday,
+      )
+
+      await page.exec(({ window }, later) => {
+        Date.now = () => later
+        window.dispatchEvent(new Event('focus'))
+      }, noon + day)
+      await page.until(
+        ({ select }, text) =>
+          select('SnippetRow', text)[0]?.querySelector('[data-snippet-date]')
+            ?.textContent === 'Yesterday',
+        'dates follow the clock',
+        `${mark} first`,
+      )
     },
   )
 }) satisfies BasedTestFunction
