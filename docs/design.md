@@ -18,7 +18,7 @@ Present-tense visual language, interaction patterns, and speed rules shared by t
 
 All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come only through semantic CSS variables (`tokens.css` defaults + client-side `ThemeConfig` JSON overrides persisted in `localStorage`).
 
-- **Soft built-in presets:** `Ember Dark`, `Ember Light`, `Catppuccin Latte`, `Catppuccin Mocha`, `Things Paper`, `Claude Warm`, `Rosé Pine Dawn`, `Rosé Pine Moon`, `Nord Soft`, plus **Follow System** (Light + Dark preset pair) and direct JSON paste/edit in `Manage → Theme`.
+- **Three theme families:** `Matcha`, `Washi`, and `Nami`, each with a light and a dark version that share label colors and contrast steps, plus **System** and theme JSON under `Settings → Appearance → Custom` (ADR-0026).
 
 ---
 
@@ -49,3 +49,4 @@ All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come
 16. **Narrow windows:** Below 640 px, labels sit under the text.
 17. **New is only the writing:** A field that grows, with kind, labels, and `Capture` on one quiet line. Typing `#` in the text adds a label (ADR-0023).
 18. **One command menu:** `Cmd+K` acts on the highlighted snippet, runs general actions, jumps to any view, person, project, or topic, and falls back to searching snippets (ADR-0024).
+19. **Settings shows little:** `Labels`, `Appearance`, and `Sync`. Row actions show on the highlighted row only, and rare actions sit under `Advanced` (ADR-0026).

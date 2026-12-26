@@ -367,6 +367,7 @@ export const ClusterTabs = ({
               alignItems: 'center',
               gap: 5,
               padding: '5px 9px',
+              '@media (max-width: 640px)': { padding: '5px 5px' },
               borderRadius: 6,
               border: 'none',
               background: 'transparent',
@@ -396,11 +397,14 @@ export const ClusterTabs = ({
       type="button"
       tabIndex={-1}
       title="New (c)"
+      aria-label="New"
       onClick={onOpenCapture}
       style={subtleButtonStyle}
     >
       <Plus size={13} strokeWidth={2} />
-      <span>New</span>
+      <styled.span style={{ '@media (max-width: 640px)': { display: 'none' } }}>
+        New
+      </styled.span>
     </styled.button>
   </div>
 )

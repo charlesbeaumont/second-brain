@@ -347,52 +347,47 @@ export default (async (based, t) => {
       await page.click('footer button[aria-label="Settings"]')
       await page.waitFor('ManagePopover')
 
-      // Settings tab shows Cloudflare Sync + Semantic Search Index
-      const hasSyncAndIndex = await page.exec(
-        ({ select }) =>
-          select('ManagePopover', 'Cloudflare Sync').length >= 1 &&
-          select('ManagePopover', 'Semantic Search Index').length >= 1,
-      )
-      t.equal(hasSyncAndIndex, true)
+      await page.click('ManagePopover button', 'Sync')
+      await page.waitFor('ManagePopover Sync', 'Cloud sync')
+      await page.waitFor('ManagePopover Sync', 'Search by meaning')
 
-      // Taxonomy tab combines People, Projects, Topics into one tab with + Add popover
-      await page.click('ManagePopover button', 'Taxonomy')
+      await page.click('ManagePopover button', 'Labels')
       await page.click('ManagePopover button', 'Topics')
-      await page.click('ManagePopover button', 'Add')
-      await page.type(
-        'ManagePopover [data-taxonomy-add-popover] input[placeholder="Add topic..."]',
-        addedTopic,
-      )
-      await page.click(
-        'ManagePopover [data-taxonomy-add-popover] button',
-        'Create',
-      )
-      await page.until(
-        ({ select }, name) => select('ManagePopover button', name).length >= 1,
-        'new topic listed in taxonomy tab',
-        addedTopic,
-      )
+      await page.click('ManagePopover button', '+ New')
+      await page.type('LabelForm input[aria-label="Name"]', addedTopic)
+      await page.click('LabelForm button', 'Create')
+      await page.waitFor('ManagePopover [data-label-row]', addedTopic)
 
-      // Appearance tab (formerly Theme) has no bottom sync/index bar
       await page.click('ManagePopover button', 'Appearance')
-      const hasSyncOnAppearance = await page.exec(
-        ({ select }) => select('ManagePopover', 'Cloudflare Sync').length,
-      )
-      t.equal(hasSyncOnAppearance, 0)
-      await page.click('ManagePopover button', 'Catppuccin Latte')
+      for (const [family, mode, bg] of [
+        ['Matcha', 'Dark', '#121511'],
+        ['Washi', 'Light', '#F9F5EC'],
+        ['Nami', 'Light', '#F3F5F8'],
+      ] as const) {
+        await page.click('Appearance button', family)
+        await page.click('Appearance button', mode)
+        await page.until(
+          ({ window }, expected: string) =>
+            window.document.documentElement.style
+              .getPropertyValue('--bg')
+              .trim() === expected,
+          `${family} ${mode} applied`,
+          bg,
+        )
+      }
 
-      const appliedBg = await page.exec(({ window }) =>
-        window.document.documentElement.style.getPropertyValue('--bg').trim(),
-      )
-      t.equal(appliedBg, '#EFF1F5')
+      await page.press('body', 'ArrowUp')
+      await page.waitFor('Appearance button[aria-pressed="true"]', 'Washi')
+      await page.press('body', 'ArrowLeft')
+      await page.waitFor('ManagePopover Labels')
 
       const createdTopic = await t.until(
         based.db.query('topic', { slug: `topicmgmt-${run}` }),
         (node) => node?.name === addedTopic,
-        'topic created from Taxonomy tab persisted in db',
+        'topic created from Labels persisted in db',
       )
       t.equal(createdTopic.name, addedTopic)
-      await page.click('ManagePopover button', 'Esc')
+      await page.click('ManagePopover button[aria-label="Close settings"]')
     },
   )
 
@@ -817,7 +812,7 @@ export default (async (based, t) => {
           .get()
         t.equal(dbInbox?.unassigned, false)
 
-        // Batch 3: Safe entity deletion dialog offers Detach label vs Archive exclusive
+        // Batch 3: Safe entity deletion dialog offers to keep or archive its snippets
         const tempTopic = await based.call('upsert-entity', {
           type: 'topic',
           name: `TempDel ${run}`,
@@ -828,30 +823,16 @@ export default (async (based, t) => {
         })
         await p2.click('footer button[aria-label="Settings"]')
         await p2.waitFor('ManagePopover')
-        await p2.click('ManagePopover button', 'Taxonomy')
-        await p2.click('ManagePopover button', 'Topics')
-        await p2.until(
-          ({ select }, name: string) => {
-            const rows = Array.from(select('ManagePopover div'))
-            const row = rows.find(
-              (el) =>
-                el.textContent?.includes(name) &&
-                el.querySelectorAll('button').length === 4,
-            )
-            const delBtn = Array.from(
-              row?.querySelectorAll('button') ?? [],
-            ).find((b) => b.textContent?.trim() === 'Delete')
-            delBtn?.click()
-            return delBtn !== undefined
-          },
-          'TempDel row Delete button clicked',
+        await p2.type('ManagePopover input', `TempDel ${run}`)
+        await p2.waitFor(
+          'ManagePopover [data-label-row][aria-current="true"]',
           `TempDel ${run}`,
         )
-
-        await p2.waitFor('ManagePopover [data-delete-entity-dialog]')
+        await p2.click('ManagePopover [data-label-row] button', 'Delete')
+        await p2.waitFor('ManagePopover [data-delete-label]')
         await p2.click(
-          'ManagePopover [data-delete-entity-dialog] button',
-          'Archive exclusive',
+          'ManagePopover [data-delete-label] button',
+          'Delete and archive snippets',
         )
 
         const archivedExcl = await t.until(
@@ -1060,12 +1041,21 @@ export default (async (based, t) => {
             theme: { name: 'Linear Dark' },
           })!,
           false,
-        ).chips.person.startsWith('#'),
-        true,
+        ).name,
+        'Nami Dark',
       )
       t.equal(
         parseThemePreference({ mode: 'fixed', theme: { name: 'Unknown' } }),
         null,
+      )
+
+      t.deepEqual(
+        parseThemePreference({
+          mode: 'system',
+          lightName: 'Kyoto Matcha',
+          darkName: 'Unknown',
+        }),
+        { mode: 'system', lightName: 'Matcha Light', darkName: 'Matcha Dark' },
       )
 
       const p7 = await based.browser.open(url)

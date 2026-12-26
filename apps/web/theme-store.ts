@@ -1,9 +1,10 @@
 import {
   findPresetByName,
   parseThemeJson,
-  THEME_PRESETS,
+  presetFor,
   themeToCssVars,
   type ThemeConfig,
+  type ThemeFamily,
 } from '../../packages/core/themes.js'
 
 const STORAGE_KEY = 'second-brain:theme:v1'
@@ -12,19 +13,23 @@ export type ThemePreference =
   | { mode: 'fixed'; theme: ThemeConfig }
   | { mode: 'system'; lightName: string; darkName: string }
 
-const defaultPreference = (): ThemePreference => ({
+export const systemPreference = (family: ThemeFamily): ThemePreference => ({
   mode: 'system',
-  lightName: 'Ember Light',
-  darkName: 'Ember Dark',
+  lightName: presetFor(family, 'light').name,
+  darkName: presetFor(family, 'dark').name,
 })
+
+const defaultPreference = (): ThemePreference => systemPreference('Matcha')
 
 // The iPhone syncs a fixed theme by preset name only
 const parseFixedTheme = (raw: object): ThemeConfig | null => {
+  const { name } = raw as { name?: unknown }
+  const preset = typeof name === 'string' ? findPresetByName(name) : undefined
+  if (preset) return preset
   try {
     return parseThemeJson(JSON.stringify(raw))
   } catch {
-    const { name } = raw as { name?: unknown }
-    return typeof name === 'string' ? (findPresetByName(name) ?? null) : null
+    return null
   }
 }
 
@@ -40,12 +45,13 @@ export const parseThemePreference = (raw: unknown): ThemePreference | null => {
     return theme ? { mode: 'fixed', theme } : null
   }
   if (parsed.mode === 'system') {
+    const named = (name: unknown, appearance: 'light' | 'dark') =>
+      (typeof name === 'string' ? findPresetByName(name) : undefined) ??
+      presetFor('Matcha', appearance)
     return {
       mode: 'system',
-      lightName:
-        typeof parsed.lightName === 'string' ? parsed.lightName : 'Ember Light',
-      darkName:
-        typeof parsed.darkName === 'string' ? parsed.darkName : 'Ember Dark',
+      lightName: named(parsed.lightName, 'light').name,
+      darkName: named(parsed.darkName, 'dark').name,
     }
   }
   return null
@@ -77,13 +83,9 @@ export const resolveActiveTheme = (
   systemDark: boolean,
 ): ThemeConfig => {
   if (pref.mode === 'fixed') return pref.theme
-  const targetName = systemDark ? pref.darkName : pref.lightName
   return (
-    findPresetByName(targetName) ??
-    THEME_PRESETS.find(
-      (t) => t.appearance === (systemDark ? 'dark' : 'light'),
-    ) ??
-    THEME_PRESETS[0]!
+    findPresetByName(systemDark ? pref.darkName : pref.lightName) ??
+    presetFor('Matcha', systemDark ? 'dark' : 'light')
   )
 }
 
