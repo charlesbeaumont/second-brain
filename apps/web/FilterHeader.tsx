@@ -13,7 +13,7 @@ import {
 import { chipTone, TypeLabel } from './Chip.js'
 import { pointerMoved } from './use-dismiss.js'
 
-const MODE_META: Record<ClusterMode, { key: string; label: string }> = {
+export const MODE_META: Record<ClusterMode, { key: string; label: string }> = {
   inbox: { key: '1', label: 'Inbox' },
   date: { key: '2', label: 'Date' },
   person: { key: '3', label: 'People' },

@@ -19,12 +19,13 @@ import {
   type EntityTag,
   type SnippetView,
 } from '../../packages/core/brain-view.js'
-import type {
-  EntityType,
-  ProjectScope,
-  ProjectStatus,
-  SnippetKind,
-  ThreadStatus,
+import {
+  SNIPPET_KINDS,
+  type EntityType,
+  type ProjectScope,
+  type ProjectStatus,
+  type SnippetKind,
+  type ThreadStatus,
 } from '../../packages/core/entities.js'
 import {
   applyChange,
@@ -34,10 +35,12 @@ import {
   type SnippetChange,
   type TagRef,
 } from '../../packages/core/snippet-change.js'
+import { THEME_PRESETS } from '../../packages/core/themes.js'
 import { returnToDraft } from './capture-draft.js'
 import { CapturePopover, type DraftTag } from './CapturePopover.js'
+import { CommandMenu, type Command, type CommandGroup } from './CommandMenu.js'
 import { useOffline, withSyncTimeout } from './connection.js'
-import { ClusterTabs, SearchBar } from './FilterHeader.js'
+import { ClusterTabs, MODE_META, SearchBar } from './FilterHeader.js'
 import { EntityPickerView } from './EntityPickerView.js'
 import { ManagePopover } from './ManagePopover.js'
 import {
@@ -158,6 +161,7 @@ export const BrainApp = () => {
   const [notice, setNotice] = useState<Notice | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [commandsOpen, setCommandsOpen] = useState(false)
   const [focusedId, setFocusedId] = useState<number | null>(null)
   const [focusedDirectoryIndex, setFocusedDirectoryIndex] = useState(0)
   const [confirmEmptyLogbook, setConfirmEmptyLogbook] = useState(false)
@@ -780,6 +784,13 @@ export const BrainApp = () => {
     updateSnippet(snippet, { status: nextStatus })
   }
 
+  const changeKind = (snippet: SnippetView, kind: SnippetKind) => {
+    if (clusterMode === 'thread' && kind !== 'thread') {
+      retainInCurrentView(snippet.id)
+    }
+    updateSnippet(snippet, { kind })
+  }
+
   const attachTag = (snippet: SnippetView, to: TagRef) => {
     if (to.id) {
       setMruTags((prev) => recordMruTags(prev, [mruTagKey(to.type, to.id!)]))
@@ -882,11 +893,18 @@ export const BrainApp = () => {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        (event.key.toLowerCase() === 'f' || event.key.toLowerCase() === 'k')
-      ) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
+        if (manageOpen || captureOpen) return
+        setShortcutsOpen(false)
+        setActivePopover(null)
+        setCommandsOpen((open) => !open)
+        return
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setCommandsOpen(false)
         searchInputRef.current?.focus()
         return
       }
@@ -898,6 +916,7 @@ export const BrainApp = () => {
         !manageOpen &&
         !captureOpen &&
         !shortcutsOpen &&
+        !commandsOpen &&
         !hasOwnUndo(event.target)
       ) {
         event.preventDefault()
@@ -911,6 +930,7 @@ export const BrainApp = () => {
         !manageOpen &&
         !captureOpen &&
         !shortcutsOpen &&
+        !commandsOpen &&
         event.target !== searchInputRef.current
       ) {
         const active =
@@ -968,6 +988,7 @@ export const BrainApp = () => {
         manageOpen ||
         captureOpen ||
         shortcutsOpen ||
+        commandsOpen ||
         isEditableElement(event.target)
       )
         return
@@ -1144,6 +1165,142 @@ export const BrainApp = () => {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   })
+
+  const goTo = (mode: ClusterMode, entity: EntityTag | null = null) => {
+    switchMode(mode)
+    setSelectedEntity(entity)
+    setRawQuery('')
+    setPinnedTags([])
+  }
+
+  const commandGroups = (): CommandGroup[] => {
+    const note =
+      focusedId !== null && orderedVisibleIds.includes(focusedId)
+        ? snippets.find((s) => s.id === focusedId)
+        : undefined
+    const noteCommands: Command[] = note
+      ? [
+          {
+            id: 'labels',
+            label: 'Edit labels',
+            hint: 'l',
+            run: () =>
+              setActivePopover({
+                kind: 'chip',
+                snippetId: note.id,
+                tag: null,
+                openedAs: note,
+              }),
+          },
+          ...(note.kind === 'thread'
+            ? [
+                {
+                  id: 'resolve',
+                  label:
+                    note.status === 'resolved'
+                      ? 'Put back on radar'
+                      : 'Resolve thread',
+                  hint: 'r',
+                  run: () => toggleThread(note),
+                },
+              ]
+            : []),
+          ...SNIPPET_KINDS.filter((kind) => kind !== note.kind).map((kind) => ({
+            id: `kind:${kind}`,
+            label: `Change to ${kind}`,
+            hint: 't',
+            run: () => changeKind(note, kind),
+          })),
+          {
+            id: 'archive',
+            label: note.archivedAt ? 'Restore' : 'Archive',
+            hint: 'a',
+            run: () => toggleArchive(note),
+          },
+        ]
+      : []
+
+    return [
+      { title: note?.body.split('\n')[0], commands: noteCommands },
+      {
+        title: 'General',
+        commands: [
+          {
+            id: 'new',
+            label: 'New',
+            hint: 'c',
+            run: () => setCaptureOpen(true),
+          },
+          { id: 'undo', label: 'Undo', hint: '⌘Z', run: undoLast },
+          ...(offline
+            ? []
+            : [
+                {
+                  id: 'sync',
+                  label: 'Sync now',
+                  run: () => triggerSync(true),
+                },
+              ]),
+          { id: 'theme', label: 'Switch theme…', fill: 'Theme: ' },
+          {
+            id: 'settings',
+            label: 'Settings',
+            hint: 'm',
+            run: () => setManageOpen(true),
+          },
+          {
+            id: 'shortcuts',
+            label: 'Shortcuts',
+            hint: '?',
+            run: () => setShortcutsOpen(true),
+          },
+        ],
+      },
+      {
+        title: 'Go to',
+        commands: [
+          ...CLUSTER_MODES.map((mode) => ({
+            id: `view:${mode}`,
+            label: MODE_META[mode].label,
+            hint: MODE_META[mode].key,
+            run: () => goTo(mode),
+          })),
+          ...allEntities
+            .filter((entity) => !entity.archivedAt)
+            .sort((a, b) => b.count - a.count)
+            .map((entity) => ({
+              id: `entity:${entity.type}:${entity.id}`,
+              label: entity.name,
+              entityType: entity.type,
+              searchOnly: true,
+              run: () => goTo(entity.type, entity),
+            })),
+          {
+            id: 'theme:system',
+            label: 'Theme: Follow system',
+            hint: themePref.mode === 'system' ? 'active' : undefined,
+            searchOnly: true,
+            run: () =>
+              updateThemePreference({
+                mode: 'system',
+                lightName: 'Ember Light',
+                darkName: 'Ember Dark',
+              }),
+          },
+          ...THEME_PRESETS.map((theme) => ({
+            id: `theme:${theme.name}`,
+            label: `Theme: ${theme.name}`,
+            hint:
+              themePref.mode === 'fixed' && themePref.theme.name === theme.name
+                ? 'active'
+                : undefined,
+            searchOnly: true,
+            run: () => updateThemePreference({ mode: 'fixed', theme }),
+          })),
+        ],
+      },
+    ]
+  }
 
   const captureInitialTags = selectedEntity
     ? [
@@ -1588,12 +1745,7 @@ export const BrainApp = () => {
                             updateSnippet(snippet, { remove: tag })
                           }
                           onFilterTag={pinTag}
-                          onChangeKind={(kind) => {
-                            if (clusterMode === 'thread' && kind !== 'thread') {
-                              retainInCurrentView(snippet.id)
-                            }
-                            updateSnippet(snippet, { kind })
-                          }}
+                          onChangeKind={(kind) => changeKind(snippet, kind)}
                           onToggleArchive={() => toggleArchive(snippet)}
                           onDelete={() =>
                             snippet.archivedAt
@@ -1940,6 +2092,17 @@ export const BrainApp = () => {
           onFilterTag={pinTag}
           onChangeThemePreference={updateThemePreference}
           onClose={() => setManageOpen(false)}
+        />
+      )}
+
+      {commandsOpen && (
+        <CommandMenu
+          groups={commandGroups()}
+          onSearch={(query) => {
+            setRawQuery(query)
+            requestAnimationFrame(() => searchInputRef.current?.focus())
+          }}
+          onClose={() => setCommandsOpen(false)}
         />
       )}
 

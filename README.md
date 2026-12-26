@@ -124,7 +124,8 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 | Key               | Action                                                                              |
 | ----------------- | ----------------------------------------------------------------------------------- |
 | `1` – `7`         | Switch view (`Inbox`, `Date`, `People`, `Projects`, `Topics`, `Threads`, `Logbook`) |
-| `⌘F` / `⌘K`       | Search wording & semantic recall; type `/tag` to filter by tag                      |
+| `⌘K`              | Command menu: act on the highlighted snippet, jump anywhere, switch theme           |
+| `⌘F`              | Search wording & semantic recall; type `/tag` to filter by tag                      |
 | `c`               | New capture                                                                         |
 | `↑ ↓ ← →` / `j k` | Navigate rows or entity grid (`Enter` to open)                                      |
 | Click text        | Inline edit (`Enter` or blur saves, `Esc` cancels)                                  |
