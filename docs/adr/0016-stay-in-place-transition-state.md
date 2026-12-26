@@ -14,7 +14,7 @@ Three friction points surfaced during daily triage in Second Brain:
 
 ## Decision
 
-1. **Stay-in-Place Transition State:** When a user action causes an item to no longer satisfy the current view's filter (tagging an item in `Inbox`, or resolving/reclassifying a thread in `Threads`), the item remains in its current list position for the remainder of that view visit. It renders in a calm, subdued "leaving" state (`opacity: 0.56` with a subtle `2px` inset left rule — zero horizontal shift) so the user can continue tagging or undo in place. Leaving the view clears the retained set and reflects the updated filter.
+1. **Stay-in-Place Transition State:** When a user action causes an item to no longer satisfy the current view's filter (tagging an item in `Inbox`, or resolving/reclassifying a thread in `Threads`), the item remains in its current list position for the remainder of that view visit. It renders in a calm, subdued "leaving" state (content at `opacity: 0.56`, no left rule, zero horizontal shift; left rule removed 2026-12-26) so the user can continue tagging or undo in place. Leaving the view clears the retained set and reflects the updated filter.
 2. **Open-Only `Threads` View:** The `Threads` tab filters to open radar threads only (plus any threads resolved during the current visit via the stay-in-place rule). Historical resolved threads remain accessible in `Date`, `People`, `Projects`, `Topics`, and Search.
 3. **`/` Focuses Search; `#` Pins Tag Filters:** Pressing `/` focuses the Search input without inserting a character. Typing `#` inside Search (or pressing `#` outside an input) opens tag-chip filter autocomplete (`#Atlas` → pinned chip). Plain search continues to match both snippet text and tagged entity names.
 

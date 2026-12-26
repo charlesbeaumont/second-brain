@@ -253,6 +253,12 @@ export const SnippetRow = ({
   const metaPopoverOpen =
     activePopover?.kind === 'meta' && activePopover.snippetId === snippet.id
 
+  // Fading the row itself would trap its popovers in a faded stacking context
+  const contentFade = {
+    opacity: leaving ? 0.56 : 1,
+    transition: 'opacity 140ms ease',
+  }
+
   const resizeTextarea = (el: HTMLTextAreaElement) => {
     el.style.height = '0px'
     el.style.height = `${el.scrollHeight}px`
@@ -308,9 +314,6 @@ export const SnippetRow = ({
         scrollMarginTop,
         scrollMarginBottom: 64,
         background: focused ? 'var(--surface-hover)' : 'transparent',
-        boxShadow: leaving ? 'inset 2px 0 0 var(--border-strong)' : undefined,
-        opacity: leaving ? 0.56 : 1,
-        transition: 'opacity 140ms ease',
       }}
     >
       <div
@@ -320,6 +323,7 @@ export const SnippetRow = ({
           gap: 10,
           flex: 1,
           minWidth: 0,
+          ...contentFade,
         }}
       >
         {isThread ? (
@@ -516,6 +520,7 @@ export const SnippetRow = ({
           gap: 5,
           flexShrink: 0,
           maxWidth: '45%',
+          ...contentFade,
         }}
       >
         {typeof semanticScore === 'number' && (

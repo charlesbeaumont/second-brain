@@ -9,6 +9,7 @@ import {
 } from '../../packages/core/brain-view.js'
 import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
 import type { MruTagMap } from './mru-store.js'
+import { useDismiss } from './use-dismiss.js'
 
 const suggestionCache = new Map<string, EntityTag[]>()
 
@@ -125,15 +126,7 @@ export const ChipPopover = ({
     }
   }, [client, sourceTag, snippetBody])
 
-  useEffect(() => {
-    const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        onClose()
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
-  }, [onClose])
+  useDismiss(rootRef, onClose)
 
   const attachedByKey = new Map<string, EntityTag>()
   for (const tag of currentTags) attachedByKey.set(`${tag.type}:${tag.id}`, tag)
@@ -248,12 +241,12 @@ export const ChipPopover = ({
   return (
     <div
       ref={rootRef}
+      onMouseDown={(e) => {
+        if (e.target !== inputRef.current) e.preventDefault()
+      }}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation()
-          onClose()
-        } else if (e.key === 'ArrowDown') {
+        if (e.key === 'ArrowDown') {
           e.preventDefault()
           const next = Math.min(
             clampedIndex + 1,
@@ -276,7 +269,11 @@ export const ChipPopover = ({
             e.preventDefault()
             commitSelection()
           }
-        } else if (e.key === ' ' && arrowNavigated && visible[clampedIndex]) {
+        } else if (
+          e.key === ' ' &&
+          (arrowNavigated || (isChecklistMode && !trimmed)) &&
+          visible[clampedIndex]
+        ) {
           e.preventDefault()
           commitSelection()
         }
@@ -634,26 +631,7 @@ export const ChipPopover = ({
             color: 'var(--fg-dim)',
           }}
         >
-          <span>Enter toggle · Esc done</span>
-          <styled.button
-            type="button"
-            onClick={onClose}
-            style={{
-              padding: '2px 7px',
-              borderRadius: 5,
-              border: '1px solid var(--border)',
-              background: 'var(--surface)',
-              color: 'var(--fg-secondary)',
-              fontSize: 11,
-              cursor: 'pointer',
-              '&:hover': {
-                background: 'var(--surface-hover)',
-                color: 'var(--fg)',
-              },
-            }}
-          >
-            Done
-          </styled.button>
+          <span>Enter or Space toggle · Escape done</span>
         </div>
       ) : (
         <div style={{ borderTop: '1px solid var(--border)' }}>
