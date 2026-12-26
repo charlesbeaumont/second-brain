@@ -30,6 +30,7 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0022](./0022-quieter-list.md)                                      | Labels as a dot plus text, relative dates, no hairlines or shortcut numbers at rest                                  | Accepted               | 2026-12-26 | UI & UX           |
 | [ADR-0023](./0023-one-label-list-and-bare-new-window.md)                | Clicking a label opens the same checklist as `l`, and New is only a text field with one quiet line                   | Accepted               | 2026-12-26 | UI & UX           |
 | [ADR-0024](./0024-command-menu-on-cmd-k.md)                             | `Cmd+K` opens one command menu; `Cmd+F` and `/` still focus search                                                   | Accepted               | 2026-12-26 | UI & UX           |
+| [ADR-0025](./0025-entity-pages-as-plain-lists.md)                       | People, Projects, and Topics are plain lists; `→` opens and `←` goes back                                            | Accepted               | 2026-12-26 | UI & UX           |
 
 ## How we track ADRs
 

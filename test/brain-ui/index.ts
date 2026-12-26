@@ -475,20 +475,20 @@ export default (async (based, t) => {
       t.equal(savedEdit.body, editedText)
       t.ok(olderThread.id > 0)
 
-      // Arrow-key navigation on Projects entity picker + Enter opens focused project
+      // Arrow-key navigation on Projects list, Enter opens the focused project, ArrowLeft goes back
       await page.click('ClusterTabs button', 'Projects')
       await page.waitFor('EntityPickerView')
       const targetName = await page.exec(({ window, select }) => {
         window.dispatchEvent(
           new KeyboardEvent('keydown', {
-            key: 'ArrowRight',
+            key: 'ArrowDown',
             bubbles: true,
             cancelable: true,
           }),
         )
         const cards = select('EntityPickerView [data-directory-index]')
         const second = cards[1] as HTMLElement | undefined
-        return second?.querySelector('div div')?.textContent ?? ''
+        return second?.querySelector('[data-entity-name]')?.textContent ?? ''
       })
       await page.exec(({ window }) => {
         window.dispatchEvent(
@@ -504,6 +504,17 @@ export default (async (based, t) => {
         'Enter opens selected entity from picker',
       )
       t.ok(targetName.length > 0)
+      await page.waitFor('header', targetName)
+      await page.exec(({ window }) => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'ArrowLeft',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page.waitFor('EntityPickerView [aria-current="true"]', targetName)
 
       // Cmd+Backspace while editing archives to Logbook; Cmd+Backspace inside Logbook deletes permanently
       const deletable = await based.call('capture-snippet', {

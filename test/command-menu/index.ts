@@ -41,6 +41,13 @@ export default (async (based, t) => {
         await pressMenuKey()
         await page.waitFor('CommandMenu [data-command-group]', marker)
         await page.waitFor('CommandMenu [aria-current="true"]', 'Edit labels')
+        t.equal(
+          await page.exec(
+            ({ select }) => select('CommandMenu button', 'Undo').length,
+          ),
+          0,
+          'nothing to undo yet',
+        )
         await page.press('CommandMenu input', 'ArrowDown')
         await page.waitFor('CommandMenu [aria-current="true"]', 'decision')
         await page.press('CommandMenu input', 'Enter')
@@ -55,6 +62,7 @@ export default (async (based, t) => {
         )
 
         await pressMenuKey()
+        await page.waitFor('CommandMenu button', 'Undo')
         await page.type('CommandMenu input', `newproj ${run}`)
         await page.waitFor(
           'CommandMenu [aria-current="true"]',

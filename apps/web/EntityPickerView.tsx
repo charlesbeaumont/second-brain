@@ -1,4 +1,3 @@
-import type { RefObject } from 'react'
 import { styled } from '@based'
 import {
   formatDay,
@@ -6,7 +5,6 @@ import {
   type EntityTag,
 } from '../../packages/core/brain-view.js'
 import type { EntityType } from '../../packages/core/entities.js'
-import { chipTone } from './Chip.js'
 
 const PLURAL_LABEL: Record<EntityType, string> = {
   person: 'People',
@@ -20,12 +18,12 @@ export type EntityPickerViewProps = {
   emptyLabel: string | null
   items: DirectoryItem[]
   focusedIndex: number
-  gridRef: RefObject<HTMLDivElement | null>
-  showExpandedAll: boolean
   onSelect: (tag: EntityTag) => void
   onHoverIndex: (index: number, x: number, y: number) => void
-  onToggleExpandedAll: () => void
+  onShowAll: () => void
 }
+
+type Entry = { item: DirectoryItem; idx: number }
 
 export const EntityPickerView = ({
   type,
@@ -33,303 +31,197 @@ export const EntityPickerView = ({
   emptyLabel,
   items,
   focusedIndex,
-  gridRef,
-  showExpandedAll,
   onSelect,
   onHoverIndex,
-  onToggleExpandedAll,
+  onShowAll,
 }: EntityPickerViewProps) => {
-  const tone = chipTone(type)
-  const indexed = items.map((item, idx) => ({ item, idx }))
-  const activeEntries = indexed.filter((e) => !e.item.archivedAt)
-  const archivedEntries = indexed.filter((e) => Boolean(e.item.archivedAt))
-
+  const indexed: Entry[] = items.map((item, idx) => ({ item, idx }))
+  const active = indexed.filter((e) => !e.item.archivedAt)
+  const archived = indexed.filter((e) => Boolean(e.item.archivedAt))
+  const isPersonal = (e: Entry) => e.item.scope === 'personal'
+  // Search results are ranked across scopes, and the arrow keys follow that order
   const hasScopeSplit =
-    (type === 'project' || type === 'topic') &&
-    activeEntries.some((e) => e.item.scope === 'personal')
-  const workEntries = hasScopeSplit
-    ? activeEntries.filter((e) => (e.item.scope ?? 'work') !== 'personal')
-    : activeEntries
-  const personalEntries = hasScopeSplit
-    ? activeEntries.filter((e) => e.item.scope === 'personal')
-    : []
+    type !== 'person' &&
+    active.some(isPersonal) &&
+    !active.some(
+      (e, i) => i > 0 && isPersonal(active[i - 1]!) && !isPersonal(e),
+    )
 
-  const renderCard = ({ item, idx }: { item: DirectoryItem; idx: number }) => {
-    const isFocused = idx === focusedIndex
-    const isArchived = Boolean(item.archivedAt)
-    return (
-      <styled.button
-        key={item.id}
-        type="button"
-        tabIndex={-1}
-        data-directory-index={idx}
-        data-entity-archived={isArchived ? 'true' : undefined}
-        onMouseMove={(e) => onHoverIndex(idx, e.clientX, e.clientY)}
-        onClick={() =>
-          onSelect({
-            id: item.id,
-            type: item.type,
-            name: item.name,
-            slug: item.slug,
-          })
-        }
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          padding: '10px 12px',
-          borderRadius: 10,
-          border: isFocused
-            ? '1px solid var(--accent)'
-            : '1px solid var(--border)',
-          background: isFocused ? 'var(--surface-hover)' : 'var(--surface)',
-          color: 'var(--fg)',
-          textAlign: 'left',
-          cursor: 'pointer',
-          scrollMarginTop: 140,
-          scrollMarginBottom: 64,
-          outline: 'none',
-          opacity: isArchived ? 0.62 : 1,
-          '&:hover': {
-            background: 'var(--surface-hover)',
-            border: isFocused
-              ? '1px solid var(--accent)'
-              : '1px solid var(--border-strong)',
+  const sections = [
+    ...(hasScopeSplit
+      ? [
+          {
+            key: 'work',
+            title: 'Work',
+            entries: active.filter((e) => !isPersonal(e)),
           },
+          {
+            key: 'personal',
+            title: 'Personal',
+            entries: active.filter(isPersonal),
+          },
+        ]
+      : [{ key: 'active', title: 'Active', entries: active }]),
+    { key: 'archived', title: 'Archived', entries: archived },
+  ].filter((section) => section.entries.length > 0)
+
+  const renderRow = ({ item, idx }: Entry) => (
+    <styled.button
+      key={item.id}
+      type="button"
+      tabIndex={-1}
+      data-directory-index={idx}
+      data-entity-archived={item.archivedAt ? 'true' : undefined}
+      aria-current={idx === focusedIndex}
+      onMouseMove={(e) => onHoverIndex(idx, e.clientX, e.clientY)}
+      onClick={() =>
+        onSelect({
+          id: item.id,
+          type: item.type,
+          name: item.name,
+          slug: item.slug,
+        })
+      }
+      style={{
+        width: '100%',
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 12,
+        padding: '8px 10px',
+        border: 'none',
+        borderRadius: 6,
+        background:
+          idx === focusedIndex ? 'var(--surface-hover)' : 'transparent',
+        color: 'var(--fg)',
+        fontSize: 13,
+        textAlign: 'left',
+        cursor: 'pointer',
+        opacity: item.archivedAt ? 0.62 : 1,
+      }}
+    >
+      <span
+        style={{
+          flex: 1,
+          minWidth: 0,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
         }}
       >
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div
-            style={{
-              fontSize: 13,
-              fontWeight: 500,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {item.name}
-          </div>
-          {(item.role ||
-            (!hasScopeSplit &&
-              (item.type === 'project' || item.type === 'topic') &&
-              item.scope === 'personal') ||
-            item.latestAt > 0) && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: 11,
-                color: 'var(--fg-dim)',
-                marginTop: 2,
-                overflow: 'hidden',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {(item.role ||
-                (!hasScopeSplit &&
-                  (item.type === 'project' || item.type === 'topic') &&
-                  item.scope === 'personal')) && (
-                <span
-                  style={{
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  {item.role ?? 'Personal'}
-                </span>
-              )}
-              {item.latestAt > 0 && (
-                <span
-                  style={{
-                    fontSize: 11,
-                    fontVariantNumeric: 'tabular-nums',
-                    flexShrink: 0,
-                  }}
-                >
-                  {item.role ||
-                  (!hasScopeSplit &&
-                    (item.type === 'project' || item.type === 'topic') &&
-                    item.scope === 'personal')
-                    ? `· ${formatDay(item.latestAt, today)}`
-                    : formatDay(item.latestAt, today)}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            flexShrink: 0,
-          }}
-        >
-          {item.openThreadCount > 0 && (
-            <span
-              title={`${item.openThreadCount} open thread${item.openThreadCount === 1 ? '' : 's'}`}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                fontSize: 11,
-                color: 'var(--accent)',
-                fontWeight: 500,
-              }}
-            >
-              <span
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 999,
-                  background: 'var(--accent)',
-                }}
-              />
-              {item.openThreadCount}
-            </span>
-          )}
-          <span
-            style={{
-              padding: '1px 7px',
-              borderRadius: 999,
-              background: tone.bg,
-              color: tone.fg,
-              fontSize: 11,
-              fontWeight: 500,
-            }}
-          >
-            {item.count}
+        <span data-entity-name>{item.name}</span>
+        {item.role && (
+          <span style={{ marginLeft: 8, color: 'var(--fg-dim)', fontSize: 12 }}>
+            {item.role}
           </span>
-        </div>
-      </styled.button>
+        )}
+      </span>
+      {item.openThreadCount > 0 && (
+        <span
+          title={`${item.openThreadCount} open thread${item.openThreadCount === 1 ? '' : 's'}`}
+          style={{ flexShrink: 0, color: 'var(--accent)', fontSize: 11 }}
+        >
+          {item.openThreadCount} open
+        </span>
+      )}
+      <span
+        title={`${item.count} snippet${item.count === 1 ? '' : 's'}`}
+        style={{
+          flexShrink: 0,
+          width: 28,
+          textAlign: 'right',
+          color: 'var(--fg-secondary)',
+          fontSize: 11,
+          fontVariantNumeric: 'tabular-nums',
+        }}
+      >
+        {item.count > 0 ? item.count : ''}
+      </span>
+      <span
+        style={{
+          flexShrink: 0,
+          width: 68,
+          textAlign: 'right',
+          color: 'var(--fg-dim)',
+          fontSize: 11,
+        }}
+      >
+        {item.latestAt > 0 ? formatDay(item.latestAt, today) : ''}
+      </span>
+    </styled.button>
+  )
+
+  if (sections.length === 0) {
+    return (
+      <div
+        style={{
+          padding: '46px 0px 32px',
+          textAlign: 'center',
+          color: 'var(--fg-dim)',
+          fontSize: 13,
+        }}
+      >
+        {emptyLabel ?? `No ${PLURAL_LABEL[type].toLowerCase()} yet.`}
+      </div>
     )
   }
 
-  const gridStyle = {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-    gap: 8,
-  } as const
-
-  const sectionHeaderStyle = {
-    fontSize: 12,
-    fontWeight: 500,
-    color: 'var(--fg-dim)',
-    margin: '16px 0px 8px',
-  }
-
   return (
-    <div style={{ paddingTop: 14 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: 12,
-        }}
-      >
-        <span
-          style={{
-            fontSize: 12,
-            fontWeight: 500,
-            color: 'var(--fg-secondary)',
-          }}
-        >
-          {PLURAL_LABEL[type]} ({activeEntries.length})
-        </span>
-        <styled.button
-          type="button"
-          tabIndex={-1}
-          onClick={onToggleExpandedAll}
-          style={{
-            padding: '3px 8px',
-            borderRadius: 6,
-            border: 'none',
-            background: 'transparent',
-            color: 'var(--fg-secondary)',
-            fontSize: 11,
-            cursor: 'pointer',
-            '&:hover': {
-              background: 'var(--surface-hover)',
-              color: 'var(--fg)',
-            },
-          }}
-        >
-          {showExpandedAll ? 'Pick one' : 'Show all snippets'}
-        </styled.button>
-      </div>
-
-      {items.length === 0 ? (
+    <div style={{ paddingTop: 10 }}>
+      {sections.map((section, index) => (
         <div
-          style={{
-            padding: '32px 0px',
-            textAlign: 'center',
-            color: 'var(--fg-dim)',
-            fontSize: 13,
-          }}
+          key={section.key}
+          data-entity-section={section.key}
+          style={{ marginTop: index > 0 ? 20 : 0 }}
         >
-          {emptyLabel ?? `No ${PLURAL_LABEL[type].toLowerCase()} yet.`}
-        </div>
-      ) : (
-        <>
-          {hasScopeSplit ? (
-            <>
-              {workEntries.length > 0 && (
-                <div data-entity-section="work">
-                  <div style={{ ...sectionHeaderStyle, marginTop: 4 }}>
-                    Work ({workEntries.length})
-                  </div>
-                  <div ref={gridRef} style={gridStyle}>
-                    {workEntries.map(renderCard)}
-                  </div>
-                </div>
-              )}
-              {personalEntries.length > 0 && (
-                <div data-entity-section="personal">
-                  <div
-                    style={{
-                      ...sectionHeaderStyle,
-                      marginTop: workEntries.length > 0 ? 18 : 4,
-                    }}
-                  >
-                    Personal ({personalEntries.length})
-                  </div>
-                  <div
-                    ref={workEntries.length === 0 ? gridRef : undefined}
-                    style={gridStyle}
-                  >
-                    {personalEntries.map(renderCard)}
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            activeEntries.length > 0 && (
-              <div ref={gridRef} style={gridStyle}>
-                {activeEntries.map(renderCard)}
-              </div>
-            )
-          )}
-
-          {archivedEntries.length > 0 && (
-            <div data-entity-section="archived">
-              <div style={sectionHeaderStyle}>
-                Archived ({archivedEntries.length})
-              </div>
-              <div
-                ref={activeEntries.length === 0 ? gridRef : undefined}
-                style={gridStyle}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              minHeight: 24,
+              marginBottom: 4,
+              fontSize: 12,
+              color: 'var(--fg-secondary)',
+            }}
+          >
+            <span style={{ fontWeight: 500 }}>
+              {section.title}
+              <span
+                style={{
+                  marginLeft: 6,
+                  color: 'var(--fg-dim)',
+                  fontWeight: 400,
+                }}
               >
-                {archivedEntries.map(renderCard)}
-              </div>
-            </div>
-          )}
-        </>
-      )}
+                {section.entries.length}
+              </span>
+            </span>
+            {index === 0 && (
+              <styled.button
+                type="button"
+                tabIndex={-1}
+                onClick={onShowAll}
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--fg-dim)',
+                  fontSize: 11,
+                  cursor: 'pointer',
+                  '&:hover': {
+                    background: 'var(--surface-hover)',
+                    color: 'var(--fg)',
+                  },
+                }}
+              >
+                Show all snippets
+              </styled.button>
+            )}
+          </div>
+          {section.entries.map(renderRow)}
+        </div>
+      ))}
     </div>
   )
 }
