@@ -1,7 +1,11 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { styled } from '@based'
-import type { SnippetKind, ThreadStatus } from '../../packages/core/entities.js'
-import { useDismiss } from './use-dismiss.js'
+import {
+  SNIPPET_KINDS,
+  type SnippetKind,
+  type ThreadStatus,
+} from '../../packages/core/entities.js'
+import { pointerMoved, useDismiss } from './use-dismiss.js'
 import { usePlacement } from './use-placement.js'
 
 export type KindPopoverProps = {
@@ -15,20 +19,20 @@ export type KindPopoverProps = {
   onClose: () => void
 }
 
-const menuItemStyle = {
-  width: '100%',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '6px 8px',
-  border: 'none',
-  borderRadius: 6,
-  background: 'transparent',
-  color: 'var(--fg)',
-  fontSize: 12,
-  cursor: 'pointer',
-  '&:hover': { background: 'var(--surface-hover)' },
-} as const
+type MenuItem = {
+  label: string
+  hint?: string
+  current?: boolean
+  danger?: boolean
+  startsGroup?: boolean
+  run: () => void
+}
+
+const KIND_LABELS: Record<SnippetKind, string> = {
+  thought: 'Thought',
+  decision: 'Decision',
+  thread: 'Thread (on radar)',
+}
 
 export const KindPopover = ({
   kind,
@@ -41,9 +45,84 @@ export const KindPopover = ({
   onClose,
 }: KindPopoverProps) => {
   const rootRef = useRef<HTMLDivElement>(null)
+  const [activeIndex, setActiveIndex] = useState(SNIPPET_KINDS.indexOf(kind))
 
   useDismiss(rootRef, onClose)
   const placement = usePlacement(rootRef)
+
+  const items: MenuItem[] = [
+    ...SNIPPET_KINDS.map((option) => ({
+      label: KIND_LABELS[option],
+      hint: option === kind ? 'active' : undefined,
+      current: option === kind,
+      run: () => {
+        if (option !== kind) onChangeKind(option)
+      },
+    })),
+    ...(kind === 'thread'
+      ? [
+          {
+            label:
+              status === 'resolved' ? 'Put back on radar' : 'Resolve thread',
+            hint: 'r',
+            startsGroup: true,
+            run: onToggleThread,
+          },
+        ]
+      : []),
+    {
+      label: archived ? 'Restore' : 'Archive',
+      hint: 'a',
+      startsGroup: true,
+      run: onToggleArchive,
+    },
+    ...(archived
+      ? [
+          {
+            label: 'Delete permanently',
+            hint: '⌘⌫',
+            danger: true,
+            run: onDelete,
+          },
+        ]
+      : []),
+  ]
+
+  const choose = (item: MenuItem | undefined) => {
+    item?.run()
+    onClose()
+  }
+
+  // Caught on the way down, so the list behind the menu does not move too
+  const onKeyRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  onKeyRef.current = (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    const typing = event.target instanceof HTMLInputElement
+    const down = event.key === 'ArrowDown' || (event.key === 'j' && !typing)
+    const up = event.key === 'ArrowUp' || (event.key === 'k' && !typing)
+    const pick = event.key === 'Enter' || (event.key === ' ' && !typing)
+    if (!down && !up && !pick) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (pick) {
+      if (!event.repeat) choose(items[activeIndex])
+      return
+    }
+    const next = Math.max(
+      0,
+      Math.min(activeIndex + (down ? 1 : -1), items.length - 1),
+    )
+    setActiveIndex(next)
+    rootRef.current
+      ?.querySelectorAll('button')
+      [next]?.scrollIntoView({ block: 'nearest' })
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => onKeyRef.current(event)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
 
   return (
     <div
@@ -73,85 +152,61 @@ export const KindPopover = ({
       >
         Kind
       </div>
-      {(['thought', 'decision', 'thread'] as const).map((option) => (
-        <styled.button
-          key={option}
-          type="button"
-          onClick={() => {
-            onChangeKind(option)
-            onClose()
-          }}
-          style={{
-            ...menuItemStyle,
-            background: kind === option ? 'var(--accent-bg)' : 'transparent',
-            color: kind === option ? 'var(--accent)' : 'var(--fg)',
-            fontWeight: kind === option ? 600 : 400,
-          }}
-        >
-          <span style={{ textTransform: 'capitalize' }}>
-            {option === 'thread' ? 'Thread (on radar)' : option}
-          </span>
-          {kind === option && <span>active</span>}
-        </styled.button>
-      ))}
-
-      {kind === 'thread' && (
+      {items.map((item, idx) => (
         <div
-          style={{
-            marginTop: 6,
-            paddingTop: 6,
-            borderTop: '1px solid var(--border)',
-          }}
+          key={item.label}
+          style={
+            item.startsGroup
+              ? {
+                  marginTop: 6,
+                  paddingTop: 6,
+                  borderTop: '1px solid var(--border)',
+                }
+              : undefined
+          }
         >
           <styled.button
             type="button"
-            onClick={() => {
-              onToggleThread()
-              onClose()
+            tabIndex={-1}
+            aria-current={idx === activeIndex}
+            onMouseMove={(e) => {
+              if (pointerMoved(e)) setActiveIndex(idx)
             }}
-            style={menuItemStyle}
+            onClick={() => choose(item)}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '6px 8px',
+              border: 'none',
+              borderRadius: 6,
+              background:
+                idx === activeIndex ? 'var(--surface-hover)' : 'transparent',
+              color: item.danger
+                ? 'var(--danger)'
+                : item.current
+                  ? 'var(--accent)'
+                  : 'var(--fg)',
+              fontSize: 12,
+              fontWeight: item.current ? 600 : 400,
+              cursor: 'pointer',
+            }}
           >
-            <span>
-              {status === 'resolved' ? 'Put back on radar' : 'Resolve thread'}
-            </span>
+            <span>{item.label}</span>
+            {item.hint && (
+              <span
+                style={{
+                  color: item.current ? 'inherit' : 'var(--fg-dim)',
+                  fontSize: 11,
+                }}
+              >
+                {item.hint}
+              </span>
+            )}
           </styled.button>
         </div>
-      )}
-
-      <div
-        style={{
-          marginTop: 6,
-          paddingTop: 6,
-          borderTop: '1px solid var(--border)',
-        }}
-      >
-        <styled.button
-          type="button"
-          onClick={() => {
-            onToggleArchive()
-            onClose()
-          }}
-          style={menuItemStyle}
-        >
-          <span>{archived ? 'Restore' : 'Archive'}</span>
-          <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>
-            {archived ? 'a' : '⌘⌫'}
-          </span>
-        </styled.button>
-        {archived && (
-          <styled.button
-            type="button"
-            onClick={() => {
-              onDelete()
-              onClose()
-            }}
-            style={{ ...menuItemStyle, color: 'var(--danger)' }}
-          >
-            <span>Delete permanently</span>
-            <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>⌘⌫</span>
-          </styled.button>
-        )}
-      </div>
+      ))}
     </div>
   )
 }

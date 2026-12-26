@@ -164,29 +164,53 @@ export default (async (based, t) => {
   )
 
   await t.test(
-    'clicking a right-aligned chip moves a snippet to another project',
+    'clicking a label opens the checklist with it on top; the note stays put until the list closes',
     async () => {
-      await page.click('SnippetRow button', `OldProj ${run}`)
-      await page.waitFor('ChipPopover')
-      await page.type('ChipPopover input', `NewProj ${run}`)
-      await page.click('ChipPopover button', `NewProj ${run}`)
-
-      await page.until(
-        ({ select }, newName, oldName) =>
-          select('SnippetRow button', newName).length >= 1 &&
-          select('SnippetRow button', oldName).length === 0 &&
-          select('ChipPopover').length === 0,
-        'chip swapped in UI',
-        `NewProj ${run}`,
-        `OldProj ${run}`,
+      const marker = `${run} Raise pricing`
+      const rows = (expected: number) =>
+        page.until(
+          ({ select }, text, count) =>
+            select('SnippetRow', text).length === count,
+          `note shown ${expected} times`,
+          marker,
+          expected,
+        )
+      await page.click('ClusterTabs button', 'Projects')
+      await page.click('EntityPickerView button', `OldProj ${run}`)
+      await rows(1)
+      await page.click('SnippetRow button', `Nora ${run}`)
+      await page.waitFor('ChipPopover button', `Filter by Nora ${run}`)
+      const top = await page.exec(({ select }) =>
+        select('ChipPopover [data-chip-option-index]')
+          .slice(0, 2)
+          .map((el) => [el.textContent, el.getAttribute('aria-pressed')]),
+      )
+      t.ok(top[0]?.[0]?.includes(`Nora ${run}`))
+      t.deepEqual(
+        top.map(([, checked]) => checked),
+        ['true', 'true'],
       )
 
+      await page.click('ChipPopover [data-chip-option-index]', `OldProj ${run}`)
+      await t.until(
+        based.db.query('snippet', threadRes.id).include('projects.id'),
+        (n) => n?.projects.length === 0,
+        'unticking removes the label',
+      )
+      await rows(1)
+      await page.type('ChipPopover input', `NewProj ${run}`)
+      await page.click('ChipPopover [data-chip-option-index]', `NewProj ${run}`)
       const updated = await t.until(
         based.db.query('snippet', threadRes.id).include('projects.id'),
-        (n) => n?.projects.length === 1 && n.projects[0]?.id === projectNew.id,
-        'project move persisted in db',
+        (n) => n?.projects.length === 1,
+        'ticking adds the label',
       )
       t.equal(updated.projects[0]?.id, projectNew.id)
+
+      await page.press('ChipPopover input', 'Escape')
+      await rows(0)
+      await page.click('ClusterTabs button', 'Date')
+      await rows(1)
     },
   )
 
@@ -1393,7 +1417,7 @@ export default (async (based, t) => {
   })
 
   await t.test(
-    'each day is shown once, on the highlighted row too, and moves on after midnight',
+    'every note shows its own date, which moves on after midnight',
     async () => {
       const mark = `dayline ${run}`
       const noon = startOfLocalDay(Date.now() - 3 * day) + day / 2
@@ -1425,25 +1449,7 @@ export default (async (based, t) => {
         )
       const weekday = formatDay(noon, Date.now())
       const dayBefore = formatDay(noon - day, Date.now())
-      t.deepEqual(await dates(), [weekday, '', dayBefore])
-
-      await page.exec(({ select }, text) => {
-        select('SnippetRow', text)[0]?.dispatchEvent(
-          new MouseEvent('mousemove', {
-            bubbles: true,
-            clientX: 40,
-            clientY: 40,
-          }),
-        )
-      }, `${mark} second`)
-      await page.until(
-        ({ select }, text, expected) =>
-          select('SnippetRow', text)[0]?.querySelector('[data-snippet-date]')
-            ?.textContent === expected,
-        'the highlighted row shows its own date',
-        `${mark} second`,
-        weekday,
-      )
+      t.deepEqual(await dates(), [weekday, weekday, dayBefore])
 
       await page.exec(({ window }, later) => {
         Date.now = () => later
@@ -1456,6 +1462,94 @@ export default (async (based, t) => {
         'dates follow the clock',
         `${mark} first`,
       )
+    },
+  )
+
+  await t.test(
+    'typing # in a new note adds a label and leaves the rest of the text alone',
+    async () => {
+      const p13 = await based.browser.open(url)
+      const typed = `${run} ticket #12 for`
+      try {
+        await p13.waitFor('SnippetRow')
+        await p13.press('body', 'c')
+        await p13.type('CapturePopover textarea', `${typed} #Nora`)
+        await p13.waitFor('CapturePopover [aria-current="true"]', `Nora ${run}`)
+        await p13.press('CapturePopover textarea', 'Enter')
+        await p13.until(
+          ({ select }, text: string, name: string) =>
+            (select('CapturePopover textarea')[0] as HTMLTextAreaElement)
+              ?.value === `${text} ` &&
+            select('CapturePopover button', name).length === 1 &&
+            select('CapturePopover [data-capture-labels]').length === 0,
+          'the # word became a label',
+          typed,
+          `Nora ${run}`,
+        )
+
+        await p13.press('CapturePopover textarea', 'Enter')
+        const saved = await t.until(
+          based.query('snippets', { q: 'ticket #12' }),
+          (rows) => rows.some((r) => r.body === typed),
+          'saved word for word',
+        )
+        t.deepEqual(
+          saved.find((r) => r.body === typed)?.people.map((p) => p.id),
+          [personA.id],
+        )
+      } finally {
+        await p13.exec(({ window }) => window.localStorage.clear())
+        await p13.close()
+      }
+    },
+  )
+
+  await t.test(
+    'the kind menu works with the arrow keys and Enter, without moving the list behind it',
+    async () => {
+      const marker = `${run} kind by keyboard`
+      const note = await based.call('capture-snippet', {
+        body: marker,
+        kind: 'thought',
+      })
+      const p14 = await based.browser.open(url)
+      try {
+        await p14.waitFor('SnippetRow', marker)
+        await p14.exec(({ select }, text) => {
+          ;(select('SnippetRow', text)[0] as HTMLElement).click()
+        }, marker)
+        await p14.press('body', 't')
+        await p14.waitFor('KindPopover [aria-current="true"]', 'Thought')
+        await p14.press('body', 'ArrowUp')
+        await p14.waitFor('KindPopover [aria-current="true"]', 'Thought')
+        await p14.press('body', 'ArrowDown')
+        await p14.waitFor('KindPopover [aria-current="true"]', 'Decision')
+        await p14.press('body', 'j')
+        await p14.waitFor('KindPopover [aria-current="true"]', 'Thread')
+        await p14.press('body', 'Enter')
+        await p14.until(
+          ({ select }) => select('KindPopover').length === 0,
+          'Enter picks and closes',
+        )
+        await t.until(
+          based.db.query('snippet', note.id).include('kind'),
+          (n) => n?.kind === 'thread',
+          'the same note changed kind',
+        )
+
+        await p14.press('body', 't')
+        await p14.waitFor('KindPopover [aria-current="true"]', 'Thread')
+        await p14.press('body', 'ArrowDown')
+        await p14.waitFor('KindPopover [aria-current="true"]', 'Resolve')
+        await p14.press('body', 'Enter')
+        await t.until(
+          based.db.query('snippet', note.id).include('status'),
+          (n) => n?.status === 'resolved',
+          'actions below the kinds work too',
+        )
+      } finally {
+        await p14.close()
+      }
     },
   )
 }) satisfies BasedTestFunction

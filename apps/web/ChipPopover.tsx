@@ -21,10 +21,6 @@ export type ChipPopoverProps = {
   currentTags: EntityTag[]
   allEntities: EntitySummary[]
   mruTags: MruTagMap
-  onMove: (
-    from: EntityTag,
-    to: { type: EntityType; id?: number; name?: string },
-  ) => void
   onAdd: (to: { type: EntityType; id?: number; name?: string }) => void
   onRemove: (tag: EntityTag) => void
   onFilter: (tag: EntityTag) => void
@@ -38,7 +34,6 @@ export const ChipPopover = ({
   currentTags,
   allEntities,
   mruTags,
-  onMove,
   onAdd,
   onRemove,
   onFilter,
@@ -62,36 +57,20 @@ export const ChipPopover = ({
   // jumps or re-sorts the list while the popover is open.
   const [initialOrderKeys] = useState<string[]>(() => {
     const attached = new Set(currentTags.map((t) => `${t.type}:${t.id}`))
-    const mru = (e: EntitySummary) => mruTags[`${e.type}:${e.id}`] ?? 0
-    if (sourceTag === null) {
-      return [...allEntities]
-        .filter((e) => !e.archivedAt || attached.has(`${e.type}:${e.id}`))
-        .sort((a, b) => {
-          const aChecked = attached.has(`${a.type}:${a.id}`) ? 1 : 0
-          const bChecked = attached.has(`${b.type}:${b.id}`) ? 1 : 0
-          if (aChecked !== bChecked) return bChecked - aChecked
-          const mruDiff = mru(b) - mru(a)
-          if (mruDiff !== 0) return mruDiff
-          return b.count - a.count || a.name.localeCompare(b.name)
-        })
-        .map((e) => `${e.type}:${e.id}`)
-    }
-    return [...allEntities]
-      .filter(
-        (e) =>
-          !e.archivedAt &&
-          !(e.type === sourceTag.type && e.id === sourceTag.id),
+    const sourceKey = sourceTag && `${sourceTag.type}:${sourceTag.id}`
+    const rank = (key: string) =>
+      key === sourceKey ? 2 : attached.has(key) ? 1 : 0
+    return allEntities
+      .map((entity) => ({ entity, key: `${entity.type}:${entity.id}` }))
+      .filter(({ entity, key }) => !entity.archivedAt || attached.has(key))
+      .sort(
+        (a, b) =>
+          rank(b.key) - rank(a.key) ||
+          (mruTags[b.key] ?? 0) - (mruTags[a.key] ?? 0) ||
+          b.entity.count - a.entity.count ||
+          a.entity.name.localeCompare(b.entity.name),
       )
-      .sort((a, b) => {
-        const mruDiff = mru(b) - mru(a)
-        if (mruDiff !== 0) return mruDiff
-        const sameTypeDiff =
-          (a.type === sourceTag.type ? 0 : 1) -
-          (b.type === sourceTag.type ? 0 : 1)
-        if (sameTypeDiff !== 0) return sameTypeDiff
-        return b.count - a.count || a.name.localeCompare(b.name)
-      })
-      .map((e) => `${e.type}:${e.id}`)
+      .map(({ key }) => key)
   })
 
   useEffect(() => {
@@ -99,7 +78,7 @@ export const ChipPopover = ({
   }, [])
 
   useEffect(() => {
-    if (sourceTag !== null || !snippetBody) return
+    if (!snippetBody) return
     const cleanBody = snippetBody.trim()
     if (cleanBody.length < 4) return
     const cached = suggestionCache.get(snippetBody)
@@ -125,7 +104,7 @@ export const ChipPopover = ({
     return () => {
       cancelled = true
     }
-  }, [client, sourceTag, snippetBody])
+  }, [client, snippetBody])
 
   useDismiss(rootRef, onClose)
   const placement = usePlacement(rootRef)
@@ -140,29 +119,12 @@ export const ChipPopover = ({
       e.slug === trimmed.toLowerCase(),
   )
 
-  const isChecklistMode = sourceTag === null
-
   let candidates: EntitySummary[]
   if (trimmed) {
-    const ranked = rankEntities(allEntities, query)
-    candidates = isChecklistMode
-      ? ranked
-      : ranked.filter(
-          (entity) =>
-            !(entity.type === sourceTag.type && entity.id === sourceTag.id),
-        )
+    candidates = rankEntities(allEntities, query)
   } else {
-    const orderRank = new Map<string, number>()
-    for (let i = 0; i < initialOrderKeys.length; i++) {
-      orderRank.set(initialOrderKeys[i]!, i)
-    }
-    const pool = isChecklistMode
-      ? allEntities
-      : allEntities.filter(
-          (entity) =>
-            !(entity.type === sourceTag.type && entity.id === sourceTag.id),
-        )
-    candidates = [...pool].sort((a, b) => {
+    const orderRank = new Map(initialOrderKeys.map((key, i) => [key, i]))
+    candidates = [...allEntities].sort((a, b) => {
       const ra = orderRank.get(`${a.type}:${a.id}`) ?? Number.MAX_SAFE_INTEGER
       const rb = orderRank.get(`${b.type}:${b.id}`) ?? Number.MAX_SAFE_INTEGER
       return ra - rb || a.name.localeCompare(b.name)
@@ -203,42 +165,24 @@ export const ChipPopover = ({
     inputRef.current?.focus()
   }
 
-  const commitMove = (entity: EntitySummary) => {
-    if (!sourceTag) return
-    onMove(sourceTag, { type: entity.type, id: entity.id, name: entity.name })
-    onClose()
-  }
-
-  const commitCreate = (mode: 'move' | 'add') => {
+  const commitCreate = () => {
     if (!trimmed) return
-    if (mode === 'move' && sourceTag) {
-      onMove(sourceTag, { type: createType, name: trimmed })
-      onClose()
-      return
-    }
     onAdd({ type: createType, name: trimmed })
     setQuery('')
     setSelectedIndex(0)
     setArrowNavigated(false)
-    if (sourceTag) onClose()
-    else inputRef.current?.focus()
+    inputRef.current?.focus()
   }
 
   const commitSelection = () => {
     const picked = visible[clampedIndex]
-    if (isChecklistMode) {
-      if (picked) toggleChecklistEntity(picked)
-      else if (trimmed) commitCreate('add')
-    } else {
-      if (picked) commitMove(picked)
-      else if (trimmed) commitCreate('move')
-    }
+    if (picked) toggleChecklistEntity(picked)
+    else commitCreate()
   }
 
-  const visibleSuggestions =
-    isChecklistMode && !trimmed
-      ? suggestions.filter((s) => !attachedByKey.has(`${s.type}:${s.id}`))
-      : []
+  const visibleSuggestions = !trimmed
+    ? suggestions.filter((s) => !attachedByKey.has(`${s.type}:${s.id}`))
+    : []
 
   return (
     <div
@@ -267,14 +211,14 @@ export const ChipPopover = ({
         } else if (e.key === 'Enter') {
           e.preventDefault()
           commitSelection()
-        } else if (e.key === 'Tab' && isChecklistMode) {
+        } else if (e.key === 'Tab') {
           if (visible[clampedIndex] || trimmed) {
             e.preventDefault()
             commitSelection()
           }
         } else if (
           e.key === ' ' &&
-          (arrowNavigated || (isChecklistMode && !trimmed)) &&
+          (arrowNavigated || !trimmed) &&
           visible[clampedIndex]
         ) {
           e.preventDefault()
@@ -304,9 +248,7 @@ export const ChipPopover = ({
           setSelectedIndex(0)
           setArrowNavigated(false)
         }}
-        placeholder={
-          sourceTag ? `Move ${sourceTag.name}…` : 'Filter or add label…'
-        }
+        placeholder="Filter or add label…"
         style={{
           width: '100%',
           flexShrink: 0,
@@ -386,160 +328,72 @@ export const ChipPopover = ({
           const key = `${entity.type}:${entity.id}`
           const checked = attachedByKey.has(key)
 
-          if (isChecklistMode) {
-            return (
-              <styled.button
-                key={key}
-                type="button"
-                data-chip-option-index={idx}
-                aria-pressed={checked}
-                onMouseMove={(e) => {
-                  if (pointerMoved(e)) setSelectedIndex(idx)
-                }}
-                onClick={() => toggleChecklistEntity(entity)}
+          return (
+            <styled.button
+              key={key}
+              type="button"
+              data-chip-option-index={idx}
+              aria-pressed={checked}
+              onMouseMove={(e) => {
+                if (pointerMoved(e)) setSelectedIndex(idx)
+              }}
+              onClick={() => toggleChecklistEntity(entity)}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '6px 10px',
+                border: 'none',
+                background:
+                  idx === clampedIndex ? 'var(--surface-hover)' : 'transparent',
+                color: 'var(--fg)',
+                fontSize: 12,
+                textAlign: 'left',
+                cursor: 'pointer',
+              }}
+            >
+              <span
                 style={{
-                  width: '100%',
-                  display: 'flex',
+                  display: 'inline-flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
                   gap: 8,
-                  padding: '6px 10px',
-                  border: 'none',
-                  background:
-                    idx === clampedIndex
-                      ? 'var(--surface-hover)'
-                      : 'transparent',
-                  color: 'var(--fg)',
-                  fontSize: 12,
-                  textAlign: 'left',
-                  cursor: 'pointer',
+                  minWidth: 0,
+                  flex: 1,
                 }}
               >
                 <span
                   style={{
+                    width: 15,
+                    height: 15,
+                    borderRadius: 4,
+                    flexShrink: 0,
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: 8,
-                    minWidth: 0,
-                    flex: 1,
+                    justifyContent: 'center',
+                    border: checked
+                      ? '1.5px solid var(--accent)'
+                      : '1.5px solid var(--border-strong)',
+                    background: checked ? 'var(--accent)' : 'transparent',
+                    color: 'var(--accent-fg)',
                   }}
                 >
-                  <span
-                    style={{
-                      width: 15,
-                      height: 15,
-                      borderRadius: 4,
-                      flexShrink: 0,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      border: checked
-                        ? '1.5px solid var(--accent)'
-                        : '1.5px solid var(--border-strong)',
-                      background: checked ? 'var(--accent)' : 'transparent',
-                      color: 'var(--accent-fg)',
-                    }}
-                  >
-                    {checked && <Check size={10} strokeWidth={2.5} />}
-                  </span>
-                  <span
-                    style={{
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      fontWeight: checked ? 600 : 400,
-                    }}
-                  >
-                    {entity.name}
-                  </span>
-                </span>
-                <TypeLabel type={entity.type} />
-              </styled.button>
-            )
-          }
-
-          return (
-            <div
-              key={key}
-              data-chip-option-index={idx}
-              onMouseMove={(e) => {
-                if (pointerMoved(e)) setSelectedIndex(idx)
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-                padding: '6px 10px',
-                fontSize: 12,
-                background:
-                  idx === clampedIndex ? 'var(--surface-hover)' : 'transparent',
-              }}
-            >
-              <styled.button
-                type="button"
-                onClick={() => commitMove(entity)}
-                style={{
-                  flex: 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  background: 'transparent',
-                  border: 'none',
-                  textAlign: 'left',
-                  padding: '2px 0px',
-                  fontSize: 12,
-                  color: 'var(--fg)',
-                  cursor: 'pointer',
-                  minWidth: 0,
-                  '&:hover': { color: 'var(--accent)' },
-                }}
-              >
-                <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>
-                  Move to
+                  {checked && <Check size={10} strokeWidth={2.5} />}
                 </span>
                 <span
                   style={{
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
-                    fontWeight: 500,
+                    fontWeight: checked ? 600 : 400,
                   }}
                 >
                   {entity.name}
                 </span>
-                <TypeLabel type={entity.type} />
-              </styled.button>
-              {!checked && (
-                <styled.button
-                  type="button"
-                  onClick={() => {
-                    onAdd({
-                      type: entity.type,
-                      id: entity.id,
-                      name: entity.name,
-                    })
-                    onClose()
-                  }}
-                  style={{
-                    padding: '2px 6px',
-                    borderRadius: 6,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                    color: 'var(--fg-secondary)',
-                    fontSize: 11,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    '&:hover': {
-                      background: 'var(--surface-active)',
-                      color: 'var(--fg)',
-                    },
-                  }}
-                >
-                  + Add
-                </styled.button>
-              )}
-            </div>
+              </span>
+              <TypeLabel type={entity.type} />
+            </styled.button>
           )
         })}
 
@@ -584,7 +438,7 @@ export const ChipPopover = ({
             </div>
             <styled.button
               type="button"
-              onClick={() => commitCreate(sourceTag ? 'move' : 'add')}
+              onClick={commitCreate}
               style={{
                 width: '100%',
                 padding: '5px 8px',
@@ -598,62 +452,21 @@ export const ChipPopover = ({
                 '&:hover': { background: 'var(--surface-active)' },
               }}
             >
-              {sourceTag
-                ? `Move to new ${createType}: "${trimmed}"`
-                : `+ Create ${createType}: "${trimmed}"`}
+              {`+ Create ${createType}: "${trimmed}"`}
             </styled.button>
           </div>
         )}
       </div>
 
-      {isChecklistMode ? (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexShrink: 0,
-            marginTop: 'auto',
-            padding: '6px 10px',
-            borderTop: '1px solid var(--border)',
-            background: 'var(--bg)',
-            fontSize: 11,
-            color: 'var(--fg-dim)',
-          }}
-        >
-          <span>Enter or Space toggle · Escape done</span>
-        </div>
-      ) : (
-        <div
-          style={{
-            flexShrink: 0,
-            marginTop: 'auto',
-            borderTop: '1px solid var(--border)',
-          }}
-        >
-          <styled.button
-            type="button"
-            onClick={() => {
-              onRemove(sourceTag)
-              onClose()
-            }}
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '7px 12px',
-              border: 'none',
-              background: 'transparent',
-              fontSize: 12,
-              textAlign: 'left',
-              color: 'var(--danger)',
-              cursor: 'pointer',
-              '&:hover': { background: 'var(--danger-bg)' },
-            }}
-          >
-            <span>Remove {sourceTag.name}</span>
-          </styled.button>
+      <div
+        style={{
+          flexShrink: 0,
+          marginTop: 'auto',
+          borderTop: '1px solid var(--border)',
+          background: 'var(--bg)',
+        }}
+      >
+        {sourceTag && (
           <styled.button
             type="button"
             onClick={() => {
@@ -661,28 +474,34 @@ export const ChipPopover = ({
               onClose()
             }}
             style={{
+              display: 'block',
               width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '7px 12px',
+              padding: '7px 10px 3px',
               border: 'none',
               background: 'transparent',
+              color: 'var(--fg-secondary)',
               fontSize: 12,
               textAlign: 'left',
-              color: 'var(--fg-secondary)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
               cursor: 'pointer',
-              '&:hover': {
-                background: 'var(--surface-hover)',
-                color: 'var(--fg)',
-              },
+              '&:hover': { color: 'var(--fg)' },
             }}
           >
-            <span>Filter {sourceTag.name}</span>
-            <span>&gt;</span>
+            Filter by {sourceTag.name}
           </styled.button>
+        )}
+        <div
+          style={{
+            padding: '6px 10px',
+            fontSize: 11,
+            color: 'var(--fg-dim)',
+          }}
+        >
+          Enter or Space toggle · Escape done
         </div>
-      )}
+      </div>
     </div>
   )
 }

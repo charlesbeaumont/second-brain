@@ -15,7 +15,6 @@ export type SnippetChange = {
   archived?: boolean
   add?: TagRef
   remove?: TagRef
-  move?: { from: TagRef; to: TagRef }
 }
 
 // A label created by name carries a temporary negative id until the server
@@ -51,25 +50,23 @@ export const applyChange = (
     patch.archivedAt = change.archived ? now : null
   }
 
-  const removals = [change.remove, change.move?.from].filter((r) => !!r)
-  const additions = [change.add, change.move?.to].filter((r) => !!r)
-  if (removals.length === 0 && additions.length === 0) return patch
+  const { add, remove } = change
+  if (!add && !remove) return patch
 
   const next = {
     people: [...snippet.people],
     projects: [...snippet.projects],
     topics: [...snippet.topics],
   }
-  for (const ref of removals) {
-    const tag = findTag(snippet, ref)
-    const key = ENTITY_FIELD_MAP[ref.type]
+  if (remove) {
+    const tag = findTag(snippet, remove)
+    const key = ENTITY_FIELD_MAP[remove.type]
     if (tag) next[key] = next[key].filter((e) => e.id !== tag.id)
   }
-  for (const ref of additions) {
-    if (findTag({ ...snippet, ...next }, ref)) continue
-    const name = ref.name ?? 'New'
-    next[ENTITY_FIELD_MAP[ref.type]].push({
-      id: ref.id ?? -now,
+  if (add && !findTag({ ...snippet, ...next }, add)) {
+    const name = add.name ?? 'New'
+    next[ENTITY_FIELD_MAP[add.type]].push({
+      id: add.id ?? -now,
       name,
       slug: name.toLowerCase(),
     })
@@ -108,12 +105,6 @@ export const invertChange = (
     const tag = findTag(snippet, change.remove)
     if (tag) inverse.add = tag
   }
-  if (change.move) {
-    const from = findTag(snippet, change.move.from)
-    const hadTarget = Boolean(findTag(snippet, change.move.to))
-    if (from && hadTarget) inverse.add = from
-    else if (from) inverse.move = { from: change.move.to, to: from }
-  }
   return Object.keys(inverse).length > 0 ? inverse : null
 }
 
@@ -125,7 +116,6 @@ export const describeChange = (change: SnippetChange): string => {
   if (change.status) {
     return change.status === 'resolved' ? 'Resolved' : 'Reopened'
   }
-  if (change.move) return 'Label moved'
   if (change.add) return 'Label added'
   if (change.remove) return 'Label removed'
   return 'Edited'
@@ -139,12 +129,4 @@ export const toUpdatePayload = (id: number, change: SnippetChange) => ({
   id,
   ...(change.add ? { add: toWireTag(change.add) } : {}),
   ...(change.remove ? { remove: toWireTag(change.remove) } : {}),
-  ...(change.move
-    ? {
-        move: {
-          from: toWireTag(change.move.from),
-          to: toWireTag(change.move.to),
-        },
-      }
-    : {}),
 })

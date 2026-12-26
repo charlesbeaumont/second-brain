@@ -45,12 +45,6 @@ export default (async (based, t) => {
       { archived: true },
       { add: { type: 'topic', name: 'Brand new' } },
       { remove: { type: 'person', id: mara.id } },
-      {
-        move: {
-          from: { type: 'project', id: billing.id },
-          to: { type: 'project', ...search },
-        },
-      },
     ]
     for (const change of changes) {
       const after = { ...before, ...applyChange(before, change, 100) }
@@ -63,17 +57,6 @@ export default (async (based, t) => {
       )
     }
 
-    const both = { ...before, projects: [billing, search] }
-    t.deepEqual(
-      invertChange(both, {
-        move: {
-          from: { type: 'project', id: billing.id },
-          to: { type: 'project', id: search.id },
-        },
-      }),
-      { add: { ...billing, type: 'project' } },
-      'moving onto a label the note already had keeps that label',
-    )
     t.equal(invertChange(before, { kind: 'thread' }), null)
     t.equal(
       invertChange(before, { add: { type: 'person', id: mara.id } }),
@@ -112,7 +95,9 @@ export default (async (based, t) => {
         await page.waitFor('footer', 'Nothing to undo')
 
         await page.click('SnippetRow button', `Mara ${run}`)
-        await page.click('ChipPopover button', `Remove Mara ${run}`)
+        await page.waitFor('ChipPopover')
+        await page.click('ChipPopover [aria-pressed="true"]', `Mara ${run}`)
+        await page.press('ChipPopover input', 'Escape')
         await t.until(
           based.db.query('snippet', note.id).include('unassigned'),
           (n) => n?.unassigned === true,
