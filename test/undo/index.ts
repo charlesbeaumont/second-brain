@@ -65,7 +65,7 @@ export default (async (based, t) => {
   })
 
   await t.test(
-    'Cmd+Z brings back an archived note, then a removed label, and says when nothing is left',
+    'Cmd+Z brings back an archived note, then a removed label, and stays quiet when nothing is left',
     async () => {
       const marker = `${run} archive me`
       const person = await based.call('upsert-entity', {
@@ -91,8 +91,11 @@ export default (async (based, t) => {
         })
       try {
         await page.waitFor('SnippetRow', marker)
+        const footerText = () =>
+          page.exec(({ select }) => select('footer')[0]?.textContent ?? '')
+        const quiet = await footerText()
         await pressUndo()
-        await page.waitFor('footer', 'Nothing to undo')
+        t.equal(await footerText(), quiet)
 
         await page.click('SnippetRow button', `Mara ${run}`)
         await page.waitFor('ChipPopover')
@@ -129,8 +132,10 @@ export default (async (based, t) => {
           (n) => n?.people[0]?.id === person.id && n.unassigned === false,
           'label back',
         )
+        await page.waitFor('footer', 'Undone')
+        const settled = await footerText()
         await pressUndo()
-        await page.waitFor('footer', 'Nothing to undo')
+        t.equal(await footerText(), settled)
       } finally {
         await page.close()
       }

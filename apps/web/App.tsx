@@ -331,7 +331,6 @@ export const BrainApp = () => {
 
   const searchInputRef = useRef<HTMLInputElement>(null)
   const headerRef = useRef<HTMLElement>(null)
-  const directoryGridRef = useRef<HTMLDivElement>(null)
   const [headerHeight, setHeaderHeight] = useState(110)
   const [scrolled, setScrolled] = useState(false)
   const [today, setToday] = useState(() => startOfLocalDay(Date.now()))
@@ -636,15 +635,6 @@ export const BrainApp = () => {
     setRetainedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }
 
-  const getDirectoryColumns = (): number => {
-    const grid = directoryGridRef.current
-    if (!grid) return 1
-    const cols = getComputedStyle(grid)
-      .gridTemplateColumns.split(' ')
-      .filter(Boolean).length
-    return Math.max(1, cols)
-  }
-
   const focusDirectoryByKeyboard = (nextIdx: number) => {
     keyboardNavRef.current = true
     setFocusedDirectoryIndex(nextIdx)
@@ -745,10 +735,7 @@ export const BrainApp = () => {
 
   const undoLast = () => {
     const entry = undoStackRef.current.at(-1)
-    if (!entry) {
-      setNotice({ text: 'Nothing to undo', canUndo: false })
-      return
-    }
+    if (!entry) return
     undoStackRef.current = undoStackRef.current.slice(0, -1)
     const current = snippets.find((s) => s.id === entry.snippetId)
     const written = entry.change.body
@@ -1043,30 +1030,16 @@ export const BrainApp = () => {
           Math.max(focusedDirectoryIndex, 0),
           directoryItems.length - 1,
         )
-        if (event.key === 'ArrowRight') {
+        if (event.key === 'ArrowDown' || event.key === 'j') {
           event.preventDefault()
           focusDirectoryByKeyboard(
             Math.min(clamped + 1, directoryItems.length - 1),
           )
           return
         }
-        if (event.key === 'ArrowLeft') {
-          event.preventDefault()
-          focusDirectoryByKeyboard(Math.max(clamped - 1, 0))
-          return
-        }
-        if (event.key === 'ArrowDown' || event.key === 'j') {
-          event.preventDefault()
-          const cols = getDirectoryColumns()
-          focusDirectoryByKeyboard(
-            Math.min(clamped + cols, directoryItems.length - 1),
-          )
-          return
-        }
         if (event.key === 'ArrowUp' || event.key === 'k') {
           event.preventDefault()
-          const cols = getDirectoryColumns()
-          focusDirectoryByKeyboard(Math.max(clamped - cols, 0))
+          focusDirectoryByKeyboard(Math.max(clamped - 1, 0))
           return
         }
         if (event.key === 'a') {
@@ -1082,7 +1055,7 @@ export const BrainApp = () => {
           }
           return
         }
-        if (event.key === 'Enter') {
+        if (event.key === 'Enter' || event.key === 'ArrowRight') {
           const item = directoryItems[clamped]
           if (item) {
             event.preventDefault()
@@ -1096,6 +1069,12 @@ export const BrainApp = () => {
           }
           return
         }
+      }
+
+      if (event.key === 'ArrowLeft' && selectedEntity) {
+        event.preventDefault()
+        setSelectedEntity(null)
+        return
       }
 
       if (event.key === 'j' || event.key === 'ArrowDown') {
@@ -1231,7 +1210,9 @@ export const BrainApp = () => {
             hint: 'c',
             run: () => setCaptureOpen(true),
           },
-          { id: 'undo', label: 'Undo', hint: '⌘Z', run: undoLast },
+          ...(undoStackRef.current.length > 0
+            ? [{ id: 'undo', label: 'Undo', hint: '⌘Z', run: undoLast }]
+            : []),
           ...(offline
             ? []
             : [
@@ -1466,14 +1447,12 @@ export const BrainApp = () => {
               Math.max(focusedDirectoryIndex, 0),
               Math.max(0, directoryItems.length - 1),
             )}
-            gridRef={directoryGridRef}
-            showExpandedAll={showExpandedAll}
             onSelect={(tag) => {
               setSelectedEntity(tag)
               setRawQuery('')
             }}
             onHoverIndex={handleDirectoryPointerMove}
-            onToggleExpandedAll={() => setShowExpandedAll((v) => !v)}
+            onShowAll={() => setShowExpandedAll(true)}
           />
         ) : (
           <div style={{ marginTop: 4 }}>
@@ -1491,9 +1470,9 @@ export const BrainApp = () => {
                   style={{
                     padding: '3px 8px',
                     borderRadius: 6,
-                    border: '1px solid var(--border)',
+                    border: 'none',
                     background: 'transparent',
-                    color: 'var(--fg-secondary)',
+                    color: 'var(--fg-dim)',
                     fontSize: 11,
                     cursor: 'pointer',
                     '&:hover': {
@@ -1502,7 +1481,7 @@ export const BrainApp = () => {
                     },
                   }}
                 >
-                  Back to picker
+                  Back to list
                 </styled.button>
               </div>
             )}
