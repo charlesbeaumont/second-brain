@@ -25,7 +25,7 @@ All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come
 ## 3. Layout & interaction rules
 
 1. **No sidebar, sticky chrome & section headings:** One single-column canvas. Top search + tabs stick at `top: 0`; every section heading (`This week`, entity names, `Active threads`) sticks right beneath them during scroll; a quiet status + icon footer sticks at `bottom: 0`.
-2. **One unified search bar:** Plain typing searches snippet wording and tags live (`Cmd+F` / `Cmd+K` focuses it), merging Based semantic vector matches inline with a subtle `% match` pill. Typing `/tag` inside the search bar opens the tag picker to pin chip filters (`Enter`/`Tab`). No separate Find bar.
+2. **One unified search bar:** Plain typing searches snippet wording and tags live (`Cmd+F` focuses it), merging Based semantic vector matches inline with a subtle `% match` pill. Typing `/tag` inside the search bar opens the tag picker to pin chip filters (`Enter`/`Tab`). No separate Find bar.
 3. **Not a task manager — radar dots only on threads:** Active `thread` rows show a quiet warm dot (`●`) on the left; clicking `●` (or pressing `r`) resolves/quiets it (`○`, muted text, no strikethrough).
 4. **Views (`1`–`6`, single-row horizontally scrollable on narrow viewports):**
    - `1` **Inbox**: Unassigned captures waiting for labels.
@@ -48,3 +48,4 @@ All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come
 15. **Few sizes:** Text is 11, 12, 13, or 14 px. Corners are 6 px (controls), 10 px (panels), 4 px or fully round (small marks). Headings use sentence case (ADR-0022).
 16. **Narrow windows:** Below 640 px, labels sit under the text.
 17. **New is only the writing:** A field that grows, with kind, labels, and `Capture` on one quiet line. Typing `#` in the text adds a label (ADR-0023).
+18. **One command menu:** `Cmd+K` acts on the highlighted snippet, runs general actions, jumps to any view, person, project, or topic, and falls back to searching snippets (ADR-0024).
