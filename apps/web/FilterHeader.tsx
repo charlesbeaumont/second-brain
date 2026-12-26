@@ -10,7 +10,7 @@ import {
   type EntitySummary,
   type EntityTag,
 } from '../../packages/core/brain-view.js'
-import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
+import { chipTone, TypeLabel } from './Chip.js'
 import { pointerMoved } from './use-dismiss.js'
 
 const MODE_META: Record<ClusterMode, { key: string; label: string }> = {
@@ -29,9 +29,9 @@ const subtleButtonStyle = {
   gap: 5,
   height: 26,
   padding: '0px 9px',
-  borderRadius: 7,
-  border: '1px solid var(--border)',
-  background: 'var(--bg)',
+  borderRadius: 6,
+  border: 'none',
+  background: 'transparent',
   color: 'var(--fg-secondary)',
   fontSize: 12,
   lineHeight: 1,
@@ -84,17 +84,17 @@ export const SearchBar = ({
 
   return (
     <div style={{ position: 'relative' }}>
-      <div
+      <styled.div
         style={{
           display: 'flex',
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: 7,
-          minHeight: 42,
-          padding: '6px 12px',
+          minHeight: 40,
+          padding: '5px 10px',
           borderRadius: 10,
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
+          '&:hover': { background: 'var(--surface)' },
+          '&:focus-within': { background: 'var(--surface)' },
         }}
       >
         <Search
@@ -216,7 +216,7 @@ export const SearchBar = ({
             Clear
           </styled.button>
         )}
-      </div>
+      </styled.div>
 
       {parsed.isTagActive && (
         <div
@@ -247,7 +247,6 @@ export const SearchBar = ({
             </div>
           ) : (
             tagSuggestions.map((entity, idx) => {
-              const tone = chipTone(entity.type)
               const selected = idx === clampedSuggestionIndex
               return (
                 <styled.button
@@ -292,18 +291,7 @@ export const SearchBar = ({
                     }}
                   >
                     <span style={{ fontWeight: 500 }}>{entity.name}</span>
-                    <span
-                      style={{
-                        padding: '1px 7px',
-                        borderRadius: 999,
-                        background: tone.bg,
-                        color: tone.fg,
-                        fontSize: 11,
-                        fontWeight: 500,
-                      }}
-                    >
-                      {ENTITY_TYPE_LABELS[entity.type]}
-                    </span>
+                    <TypeLabel type={entity.type} />
                   </span>
                   <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>
                     {selected ? 'Enter to pin · ' : ''}
@@ -340,9 +328,8 @@ export const ClusterTabs = ({
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
-      marginTop: 10,
-      paddingBottom: 10,
-      borderBottom: '1px solid var(--border)',
+      marginTop: 4,
+      paddingBottom: 8,
       flexWrap: 'nowrap',
     }}
   >
@@ -373,15 +360,16 @@ export const ClusterTabs = ({
             key={mode}
             type="button"
             tabIndex={-1}
+            title={`${meta.label} (${meta.key})`}
             onClick={() => onSelectMode(mode)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 5,
               padding: '5px 9px',
-              borderRadius: 7,
+              borderRadius: 6,
               border: 'none',
-              background: active ? 'var(--surface-active)' : 'transparent',
+              background: 'transparent',
               color: active ? 'var(--fg)' : 'var(--fg-secondary)',
               fontSize: 13,
               fontWeight: 500,
@@ -389,20 +377,14 @@ export const ClusterTabs = ({
               flexShrink: 0,
               cursor: 'pointer',
               '&:hover': {
-                background: active
-                  ? 'var(--surface-active)'
-                  : 'var(--surface-hover)',
                 color: 'var(--fg)',
               },
             }}
           >
-            <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>
-              {meta.key}
-            </span>
             <span>{meta.label}</span>
             {badge !== null && (
               <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>
-                ({badge})
+                {badge}
               </span>
             )}
           </styled.button>
@@ -413,12 +395,12 @@ export const ClusterTabs = ({
     <styled.button
       type="button"
       tabIndex={-1}
+      title="New (c)"
       onClick={onOpenCapture}
       style={subtleButtonStyle}
     >
       <Plus size={13} strokeWidth={2} />
       <span>New</span>
-      <span style={{ color: 'var(--fg-dim)', fontSize: 11 }}>c</span>
     </styled.button>
   </div>
 )

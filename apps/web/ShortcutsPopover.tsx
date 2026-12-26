@@ -63,7 +63,7 @@ export const ShortcutsPopover = ({ onClose }: ShortcutsPopoverProps) => {
           maxWidth: 380,
           background: 'var(--surface)',
           border: '1px solid var(--border-strong)',
-          borderRadius: 12,
+          borderRadius: 10,
           boxShadow: 'var(--shadow-popover)',
           overflow: 'hidden',
         }}
@@ -80,9 +80,7 @@ export const ShortcutsPopover = ({ onClose }: ShortcutsPopoverProps) => {
           <span
             style={{
               fontSize: 12,
-              fontWeight: 600,
-              letterSpacing: 0.6,
-              textTransform: 'uppercase',
+              fontWeight: 500,
               color: 'var(--fg-secondary)',
             }}
           >

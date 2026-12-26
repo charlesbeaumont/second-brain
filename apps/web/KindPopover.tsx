@@ -65,11 +65,10 @@ export const KindPopover = ({
     >
       <div
         style={{
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: 600,
           color: 'var(--fg-dim)',
           padding: '2px 8px 4px',
-          textTransform: 'uppercase',
         }}
       >
         Kind

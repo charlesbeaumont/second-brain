@@ -12,7 +12,7 @@ import {
   loadCaptureDraft,
   saveCaptureDraft,
 } from './capture-draft.js'
-import { chipTone, ENTITY_TYPE_LABELS } from './Chip.js'
+import { chipTone, TypeLabel } from './Chip.js'
 
 export type DraftTag = {
   key: string
@@ -117,7 +117,7 @@ export const CapturePopover = ({
           maxWidth: 620,
           background: 'var(--surface)',
           border: '1px solid var(--border-strong)',
-          borderRadius: 12,
+          borderRadius: 10,
           boxShadow: 'var(--shadow-popover)',
           padding: 16,
         }}
@@ -132,10 +132,8 @@ export const CapturePopover = ({
         >
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 600,
-              letterSpacing: 0.6,
-              textTransform: 'uppercase',
+              fontSize: 12,
+              fontWeight: 500,
               color: 'var(--fg-secondary)',
             }}
           >
@@ -305,14 +303,13 @@ export const CapturePopover = ({
                   width: 240,
                   background: 'var(--surface)',
                   border: '1px solid var(--border-strong)',
-                  borderRadius: 8,
+                  borderRadius: 6,
                   boxShadow: 'var(--shadow-popover)',
                   zIndex: 30,
                   padding: 4,
                 }}
               >
                 {suggestions.map((entity) => {
-                  const tone = chipTone(entity.type)
                   return (
                     <styled.button
                       key={`${entity.type}:${entity.id}`}
@@ -344,17 +341,7 @@ export const CapturePopover = ({
                       }}
                     >
                       <span>{entity.name}</span>
-                      <span
-                        style={{
-                          padding: '1px 6px',
-                          borderRadius: 999,
-                          background: tone.bg,
-                          color: tone.fg,
-                          fontSize: 10,
-                        }}
-                      >
-                        {ENTITY_TYPE_LABELS[entity.type]}
-                      </span>
+                      <TypeLabel type={entity.type} />
                     </styled.button>
                   )
                 })}
@@ -367,7 +354,7 @@ export const CapturePopover = ({
             onClick={submit}
             style={{
               padding: '6px 14px',
-              borderRadius: 7,
+              borderRadius: 6,
               border: 'none',
               background: 'var(--accent)',
               color: 'var(--accent-fg)',

@@ -27,6 +27,7 @@ Lightweight record of durable decisions we want to maintain across sessions. Kee
 | [ADR-0019](./0019-keep-the-full-op-log.md)                              | Keep the full op log: no compaction, read-only cursor, crash-safe apply, byte-limited pushes                         | Accepted               | 2026-12-25 | Architecture      |
 | [ADR-0020](./0020-this-mac-only-and-daily-log-backups.md)               | Serve only this Mac, connect by page host, daily log backups, and startup retry                                      | Accepted               | 2026-12-25 | Runtime & Desktop |
 | [ADR-0021](./0021-undo-and-kept-drafts.md)                              | `Cmd+Z` undoes the last snippet change, and a new capture stays a draft until it is saved                            | Accepted               | 2026-12-26 | UI & UX           |
+| [ADR-0022](./0022-quieter-list.md)                                      | Labels as a dot plus text, each day shown once, no hairlines or shortcut numbers at rest                             | Accepted               | 2026-12-26 | UI & UX           |
 
 ## How we track ADRs
 

@@ -101,6 +101,26 @@ export const startOfLocalDay = (ts: number): number => {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 }
 
+export const formatDay = (
+  ts: number | null | undefined,
+  now: number,
+): string => {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const daysAgo = Math.round(
+    (startOfLocalDay(now) - startOfLocalDay(ts)) / DAY_MS,
+  )
+  if (daysAgo === 0) return 'Today'
+  if (daysAgo === 1) return 'Yesterday'
+  if (daysAgo > 1 && daysAgo < 7) {
+    return d.toLocaleDateString('en-US', { weekday: 'long' })
+  }
+  const base = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return d.getFullYear() === new Date(now).getFullYear()
+    ? base
+    : `${base} '${String(d.getFullYear()).slice(-2)}`
+}
+
 // Monday-start local calendar week
 export const startOfLocalWeek = (ts: number): number => {
   const d = new Date(ts)

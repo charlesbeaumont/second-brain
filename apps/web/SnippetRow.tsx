@@ -8,6 +8,7 @@ import {
 import { Check } from 'lucide-react'
 import { styled } from '@based'
 import {
+  formatDay,
   getSnippetTags,
   type EntitySummary,
   type EntityTag,
@@ -15,23 +16,10 @@ import {
 } from '../../packages/core/brain-view.js'
 import type { EntityType, SnippetKind } from '../../packages/core/entities.js'
 import { parseInlineMarkdown } from '../../packages/core/markdown.js'
-import { ChipButton, chipTone } from './Chip.js'
+import { ChipButton } from './Chip.js'
 import { ChipPopover } from './ChipPopover.js'
 import { KindPopover } from './KindPopover.js'
 import type { MruTagMap } from './mru-store.js'
-
-const formatShortDate = (ts: number | null | undefined): string => {
-  if (!ts) return ''
-  const d = new Date(ts)
-  const nowYear = new Date().getFullYear()
-  const base = d.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-  })
-  return d.getFullYear() === nowYear
-    ? base
-    : `${base} '${String(d.getFullYear()).slice(-2)}`
-}
 
 const getClickCharOffset = (
   container: HTMLElement,
@@ -91,7 +79,7 @@ const highlightText = (text: string, query: string): ReactNode => {
         style={{
           background: 'var(--mark-bg)',
           color: 'var(--mark-fg)',
-          borderRadius: 3,
+          borderRadius: 4,
           padding: '0px 2px',
         }}
       >
@@ -177,6 +165,8 @@ export type ActivePopover =
 export type SnippetRowProps = {
   snippet: SnippetView
   focused: boolean
+  today: number
+  startsDay: boolean
   leaving?: boolean
   scrollMarginTop: number
   findQuery: string
@@ -207,6 +197,8 @@ export type SnippetRowProps = {
 export const SnippetRow = ({
   snippet,
   focused,
+  today,
+  startsDay,
   leaving = false,
   scrollMarginTop,
   findQuery,
@@ -297,7 +289,7 @@ export const SnippetRow = ({
   }
 
   return (
-    <div
+    <styled.div
       data-snippet-id={snippet.id}
       data-leaving={leaving ? 'true' : undefined}
       onClick={onFocus}
@@ -307,10 +299,11 @@ export const SnippetRow = ({
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'space-between',
-        gap: 16,
-        padding: '9px 10px',
+        columnGap: 12,
+        '@media (max-width: 640px)': { flexWrap: 'wrap' },
+        padding: '8px 10px',
         margin: '0px',
-        borderRadius: 8,
+        borderRadius: 6,
         scrollMarginTop,
         scrollMarginBottom: 64,
         background: focused ? 'var(--surface-hover)' : 'transparent',
@@ -511,15 +504,24 @@ export const SnippetRow = ({
         )}
       </div>
 
-      <div
+      <styled.div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'flex-end',
           flexWrap: 'wrap',
-          gap: 5,
+          columnGap: 2,
           flexShrink: 0,
           maxWidth: '45%',
+          marginLeft: 'auto',
+          '@media (max-width: 640px)': {
+            order: 1,
+            width: '100%',
+            maxWidth: '100%',
+            justifyContent: 'flex-start',
+            margin: '0px',
+            paddingLeft: 20,
+          },
         }}
       >
         {typeof semanticScore === 'number' && (
@@ -538,40 +540,43 @@ export const SnippetRow = ({
           </span>
         )}
 
-        {visibleTags.map((tag) => {
-          const tone = chipTone(tag.type)
-          return (
-            <ChipButton
-              key={`${tag.type}:${tag.id}`}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                if (e.altKey) onFilterTag(tag)
-                else onOpenChipPopover(tag)
-              }}
-              style={{ background: tone.bg, color: tone.fg, ...fade(leaving) }}
-            >
-              {tag.name}
-            </ChipButton>
-          )
-        })}
-
-        {snippet.createdAt ? (
-          <span
-            data-snippet-date
-            title={new Date(snippet.createdAt).toLocaleString()}
-            style={{
-              fontSize: 11,
-              color: 'var(--fg-dim)',
-              fontVariantNumeric: 'tabular-nums',
-              whiteSpace: 'nowrap',
-              marginLeft: 4,
+        {visibleTags.map((tag) => (
+          <ChipButton
+            key={`${tag.type}:${tag.id}`}
+            type={tag.type}
+            bright={focused}
+            onClick={(e) => {
+              e.stopPropagation()
+              if (e.altKey) onFilterTag(tag)
+              else onOpenChipPopover(tag)
             }}
+            style={fade(leaving)}
           >
-            {formatShortDate(snippet.createdAt)}
-          </span>
-        ) : null}
-      </div>
+            {tag.name}
+          </ChipButton>
+        ))}
+      </styled.div>
+
+      <span
+        data-snippet-date
+        title={
+          snippet.createdAt
+            ? new Date(snippet.createdAt).toLocaleString()
+            : undefined
+        }
+        style={{
+          width: 64,
+          flexShrink: 0,
+          textAlign: 'right',
+          fontSize: 11,
+          lineHeight: '21px',
+          color: 'var(--fg-dim)',
+          fontVariantNumeric: 'tabular-nums',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {startsDay || focused ? formatDay(snippet.createdAt, today) : ''}
+      </span>
 
       {chipPopoverOpen && (
         <ChipPopover
@@ -601,6 +606,6 @@ export const SnippetRow = ({
           onClose={onClosePopover}
         />
       )}
-    </div>
+    </styled.div>
   )
 }

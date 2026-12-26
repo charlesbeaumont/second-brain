@@ -6,9 +6,9 @@ Present-tense visual language, interaction patterns, and speed rules shared by t
 
 ## 1. Visual references & aesthetic
 
-- **Things 3 (Cultured Code):** Warm calm surfaces, generous breathing room, quiet hairline dividers.
+- **Things 3 (Cultured Code):** Warm calm surfaces, generous breathing room, hairlines only where content scrolls under a header.
 - **Claude & T3 Code:** Soft elevated surfaces, restrained accent color, quiet chrome that recedes behind your words.
-- **Capture Launcher (`Theme.swift`):** Opaque panels (no blur), SF Pro system typography, three solid text tiers, and soft pastel TheyDo chips.
+- **Capture Launcher (`Theme.swift`):** Opaque panels (no blur), SF Pro system typography, three solid text tiers, and soft pastel label colors.
 - **Superhuman:** Keyboard-first flow, zero wasted motion, always `<300ms` response time.
 - **Icons:** Minimal `lucide-react` stroke icons (`1.75px` stroke, muted color).
 
@@ -43,3 +43,7 @@ All lengths are in `px` (never `em`/`rem`); line-height is unitless. Colors come
 10. **`Cmd+Z` undoes the last change to a snippet** (archive, resolve, kind, labels, wording). The footer confirms it briefly. A new capture stays as a draft until it is saved, and `Esc` closes one layer at a time (ADR-0021).
 11. **Card dates are the date of the last snippet**, never of the last sync or edit.
 12. **Honest connection state:** Without a connection to the helper, the footer and empty lists say `Disconnected` and the Sync button is disabled. A spinner only runs while a sync is actually in progress.
+13. **Labels are a dot plus text:** The dot carries the type color. The tinted background appears only on hover, and on pinned filters.
+14. **Each day once:** The first row of a day shows it, and the highlighted row always does. `Today`, `Yesterday`, and weekdays follow the clock while the app stays open.
+15. **Few sizes:** Text is 11, 12, 13, or 14 px. Corners are 6 px (controls), 10 px (panels), 4 px or fully round (small marks). Headings use sentence case (ADR-0022).
+16. **Narrow windows:** Below 640 px, labels sit under the text.
